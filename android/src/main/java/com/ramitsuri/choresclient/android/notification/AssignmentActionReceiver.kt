@@ -14,35 +14,59 @@ import kotlin.time.Clock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
-class AssignmentActionReceiver : BroadcastReceiver(), KoinComponent {
+open class AssignmentActionReceiver : BroadcastReceiver(), KoinComponent {
     private val coroutineScope: CoroutineScope by inject()
     private val repository: TaskAssignmentsRepository by inject()
     private val logger: LogHelper by inject()
 
     override fun onReceive(context: Context?, intent: Intent?) {
-        val action = intent?.action ?: return
-        val assignmentId = intent.getStringExtra(NotificationActionExtra.KEY_ASSIGNMENT_ID) ?: ""
+        val action = getAction(intent) ?: return
+        val assignmentId = getAssignmentId(intent)
+        if (assignmentId.isNullOrBlank()) {
+            return
+        }
         when (action) {
             NotificationAction.SNOOZE.action, "SNOOZE_HOUR", "SNOOZE_DAY" -> {
+                val pendingResult = callGoAsync()
                 coroutineScope.launch {
-                    repository.onSnoozeRequested(
-                        assignmentId,
-                        snoozeType = SnoozeType.NextBatch
-                    )
+                    try {
+                        repository.onSnoozeRequested(
+                            assignmentId,
+                            snoozeType = SnoozeType.NextBatch
+                        )
+                    } catch (e: Exception) {
+                        logger.v(TAG, e.message ?: e.toString())
+                    } finally {
+                        pendingResult.finish()
+                    }
                 }
             }
 
             NotificationAction.COMPLETE.action -> {
                 logger.v(TAG, "Marked $assignmentId as done")
+                val pendingResult = callGoAsync()
                 coroutineScope.launch {
-                    repository.markTaskAssignmentDone(assignmentId, Clock.System.now())
+                    try {
+                        repository.markTaskAssignmentDone(assignmentId, Clock.System.now())
+                    } catch (e: Exception) {
+                        logger.v(TAG, e.message ?: e.toString())
+                    } finally {
+                        pendingResult.finish()
+                    }
                 }
             }
 
             NotificationAction.WONT_DO.action -> {
                 logger.v(TAG, "Marked $assignmentId as won't do")
+                val pendingResult = callGoAsync()
                 coroutineScope.launch {
-                    repository.markTaskAssignmentWontDo(assignmentId, Clock.System.now())
+                    try {
+                        repository.markTaskAssignmentWontDo(assignmentId, Clock.System.now())
+                    } catch (e: Exception) {
+                        logger.v(TAG, e.message ?: e.toString())
+                    } finally {
+                        pendingResult.finish()
+                    }
                 }
             }
 
@@ -50,6 +74,24 @@ class AssignmentActionReceiver : BroadcastReceiver(), KoinComponent {
                 // Do nothing
             }
         }
+    }
+
+    internal open fun getAction(intent: Intent?): String? = intent?.action
+
+    internal open fun getAssignmentId(intent: Intent?): String? =
+        intent?.getStringExtra(NotificationActionExtra.KEY_ASSIGNMENT_ID)
+
+    internal open fun callGoAsync(): PendingResultWrapper {
+        val pendingResult = goAsync()
+        return object : PendingResultWrapper {
+            override fun finish() {
+                pendingResult?.finish()
+            }
+        }
+    }
+
+    interface PendingResultWrapper {
+        fun finish()
     }
 
     companion object {

@@ -93,18 +93,21 @@ class NetworkProvider(
             }
         }
 
-        install(Logging) {
-            logger = object : KtorLogger {
-                override fun log(message: String) {
-                    log.v { message }
+        if (isDebug) {
+            install(Logging) {
+                logger = object : KtorLogger {
+                    override fun log(message: String) {
+                        log.v { message }
+                    }
                 }
+                level = LogLevel.ALL
+                sanitizeHeader { header -> header == HttpHeaders.Authorization }
             }
-            level = LogLevel.ALL
-        }
 
-        install(ResponseObserver) {
-            onResponse { response ->
-                log.d { "${response.status.value}" }
+            install(ResponseObserver) {
+                onResponse { response ->
+                    log.d { "${response.status.value}" }
+                }
             }
         }
 
