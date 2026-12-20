@@ -145,6 +145,8 @@ private val coreModule = module {
             get<HouseDao>(),
             get<MemberHouseAssociationDao>(),
             get<TaskUploadRequestHandler>(),
+            get<AlarmHandler>(),
+            get<ContentDownloadRequestHandler>(),
         )
     }
 

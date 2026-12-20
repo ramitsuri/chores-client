@@ -305,6 +305,127 @@ class TaskAssignmentsRepositoryTest {
         assertEquals("fetched1", fetched?.id)
     }
 
+    @Test
+    fun testFailedUploadOfDoneAssignmentFollowedByFetchAndSavePreservesLocalDoneRow() = runTest {
+        val mockEngine = MockEngine { request ->
+            if (request.url.encodedPath == "/task-assignments" && request.method.value == "PUT") {
+                respond("", HttpStatusCode.InternalServerError)
+            } else if (request.url.encodedPath == "/task-assignments/filter") {
+                val getResponse = """
+                    [
+                        {
+                            "id": "assignment1",
+                            "progressStatus": "1",
+                            "progressStatusDate": "2023-10-01T10:00:00Z",
+                            "task": {
+                                "id": "task1",
+                                "name": "Clean Kitchen",
+                                "description": "Clean counters",
+                                "dueDateTime": "2023-10-01T10:00:00",
+                                "repeatValue": 1,
+                                "repeatUnit": "2",
+                                "repeatEndDateTime": null,
+                                "houseId": "house1",
+                                "memberId": "member1",
+                                "rotateMember": false,
+                                "createdDate": "2023-10-01T10:00:00Z",
+                                "status": 1
+                            },
+                            "member": {
+                                "id": "member1",
+                                "name": "Ramit"
+                            },
+                            "dueDateTime": "2023-10-01T10:00:00",
+                            "createdDate": "2023-10-01T10:00:00Z",
+                            "createType": "1"
+                        }
+                    ]
+                """.trimIndent()
+                respond(
+                    content = getResponse,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json")
+                )
+            } else {
+                respond("", HttpStatusCode.NotFound)
+            }
+        }
+
+        val repository = createRepository(mockEngine)
+        setupTaskAndMember()
+
+        val localDone = createAssignmentEntity("assignment1", ProgressStatus.DONE, shouldUpload = true)
+        database.taskAssignmentDao.insert(listOf(localDone))
+
+        repository.refresh()
+
+        val localAfterRefresh = database.taskAssignmentDao.get("assignment1")
+        assertNotNull(localAfterRefresh)
+        assertEquals(ProgressStatus.DONE, localAfterRefresh?.progressStatus)
+        assertEquals(true, localAfterRefresh?.shouldUpload)
+    }
+
+    @Test
+    fun testFailedUploadOfTodoTransferFollowedByFetchAndSavePreservesPendingTransfer() = runTest {
+        val mockEngine = MockEngine { request ->
+            if (request.url.encodedPath == "/task-assignments" && request.method.value == "PUT") {
+                respond("", HttpStatusCode.InternalServerError)
+            } else if (request.url.encodedPath == "/task-assignments/filter") {
+                val getResponse = """
+                    [
+                        {
+                            "id": "assignment1",
+                            "progressStatus": "1",
+                            "progressStatusDate": "2023-10-01T10:00:00Z",
+                            "task": {
+                                "id": "task1",
+                                "name": "Clean Kitchen",
+                                "description": "Clean counters",
+                                "dueDateTime": "2023-10-01T10:00:00",
+                                "repeatValue": 1,
+                                "repeatUnit": "2",
+                                "repeatEndDateTime": null,
+                                "houseId": "house1",
+                                "memberId": "member1",
+                                "rotateMember": false,
+                                "createdDate": "2023-10-01T10:00:00Z",
+                                "status": 1
+                            },
+                            "member": {
+                                "id": "member1",
+                                "name": "Ramit"
+                            },
+                            "dueDateTime": "2023-10-01T10:00:00",
+                            "createdDate": "2023-10-01T10:00:00Z",
+                            "createType": "1"
+                        }
+                    ]
+                """.trimIndent()
+                respond(
+                    content = getResponse,
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json")
+                )
+            } else {
+                respond("", HttpStatusCode.NotFound)
+            }
+        }
+
+        val repository = createRepository(mockEngine)
+        setupTaskAndMember()
+
+        val localTransfer = createAssignmentEntity("assignment1", ProgressStatus.TODO, shouldUpload = true, shouldTransfer = true)
+        database.taskAssignmentDao.insert(listOf(localTransfer))
+
+        repository.refresh()
+
+        val localAfterRefresh = database.taskAssignmentDao.get("assignment1")
+        assertNotNull(localAfterRefresh)
+        assertEquals(ProgressStatus.TODO, localAfterRefresh?.progressStatus)
+        assertEquals(true, localAfterRefresh?.shouldUpload)
+        assertEquals(true, localAfterRefresh?.shouldTransfer)
+    }
+
     private fun createRepository(mockEngine: MockEngine): DefaultTaskAssignmentsRepository {
         val client = HttpClient(mockEngine) {
             install(ContentNegotiation) {

@@ -76,9 +76,12 @@ class TaskAssignmentDao(
     suspend fun clearTodoAndInsert(taskAssignmentEntities: List<TaskAssignmentEntity>) {
         withContext(dispatcherProvider.io) {
             dbQueries.transaction {
+                val pendingUploadIds = dbQueries.selectIdsForUpload().executeAsList().toSet()
                 dbQueries.deleteTodo()
-                taskAssignmentEntities.forEach {
-                    insert(it)
+                taskAssignmentEntities.forEach { entity ->
+                    if (!pendingUploadIds.contains(entity.id)) {
+                        insert(entity)
+                    }
                 }
             }
         }
@@ -87,8 +90,11 @@ class TaskAssignmentDao(
     suspend fun insert(taskAssignmentEntities: List<TaskAssignmentEntity>) {
         withContext(dispatcherProvider.io) {
             dbQueries.transaction {
-                taskAssignmentEntities.forEach {
-                    insert(it)
+                val pendingUploadIds = dbQueries.selectIdsForUpload().executeAsList().toSet()
+                taskAssignmentEntities.forEach { entity ->
+                    if (!pendingUploadIds.contains(entity.id)) {
+                        insert(entity)
+                    }
                 }
             }
         }
@@ -117,6 +123,13 @@ class TaskAssignmentDao(
                     delete(it)
                 }
             }
+        }
+    }
+
+    suspend fun getTodoForTasks(taskIds: List<String>): List<String> {
+        if (taskIds.isEmpty()) return emptyList()
+        return withContext(dispatcherProvider.io) {
+            dbQueries.selectTodoAssignmentIdsForTasks(taskIds).executeAsList()
         }
     }
 

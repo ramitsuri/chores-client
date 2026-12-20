@@ -1,16 +1,21 @@
 package com.ramitsuri.choresclient.repositories
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.ramitsuri.choresclient.android.testutils.FakeAlarmHandler
 import com.ramitsuri.choresclient.data.db.Database
 import com.ramitsuri.choresclient.db.ChoresDatabase
 import com.ramitsuri.choresclient.db.HouseEntity
 import com.ramitsuri.choresclient.db.MemberEntity
+import com.ramitsuri.choresclient.db.TaskAssignmentEntity
 import com.ramitsuri.choresclient.db.TaskEntity
 import com.ramitsuri.choresclient.db.TaskOutboxEntity
 import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.model.enums.ActiveStatus
+import com.ramitsuri.choresclient.model.enums.CreateType
+import com.ramitsuri.choresclient.model.enums.ProgressStatus
 import com.ramitsuri.choresclient.model.enums.RepeatUnit
 import com.ramitsuri.choresclient.network.api.TasksApi
+import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.DispatcherProvider
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
@@ -49,6 +54,8 @@ class TasksRepositoryTest {
 
     private lateinit var database: Database
     private lateinit var fakeTaskUploadRequestHandler: FakeTaskUploadRequestHandler
+    private lateinit var fakeAlarmHandler: FakeAlarmHandler
+    private lateinit var fakeContentDownloadRequestHandler: FakeContentDownloadRequestHandler
 
     @Before
     fun setUp() {
@@ -69,6 +76,8 @@ class TasksRepositoryTest {
         val dispatcherProvider = DispatcherProvider()
         database = Database(driver, dispatcherProvider)
         fakeTaskUploadRequestHandler = FakeTaskUploadRequestHandler()
+        fakeAlarmHandler = FakeAlarmHandler()
+        fakeContentDownloadRequestHandler = FakeContentDownloadRequestHandler()
     }
 
     @After
@@ -128,6 +137,8 @@ class TasksRepositoryTest {
             houseDao = database.houseDao,
             memberHouseAssociationDao = database.memberHouseAssociationDao,
             taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
         )
 
         val result = repository.fetchTasks()
@@ -192,6 +203,8 @@ class TasksRepositoryTest {
             database.houseDao,
             memberHouseAssociationDao = database.memberHouseAssociationDao,
             taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
         )
         fetchRepo.fetchTasks()
 
@@ -218,6 +231,8 @@ class TasksRepositoryTest {
             houseDao = database.houseDao,
             memberHouseAssociationDao = database.memberHouseAssociationDao,
             taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
         )
 
         val result = repository.addTask(
@@ -273,6 +288,8 @@ class TasksRepositoryTest {
             houseDao = database.houseDao,
             memberHouseAssociationDao = database.memberHouseAssociationDao,
             taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
         )
 
         val result = repository.editTask(
@@ -343,6 +360,8 @@ class TasksRepositoryTest {
             houseDao = database.houseDao,
             memberHouseAssociationDao = database.memberHouseAssociationDao,
             taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
         )
 
         val uploadedIds = repository.uploadLocal()
@@ -351,6 +370,128 @@ class TasksRepositoryTest {
 
         val pendingAfter = database.taskOutboxDao.getOutboxItems()
         assertTrue(pendingAfter.isEmpty())
+    }
+
+    @Test
+    fun testUploadLocalDeleteTaskAssignmentsTaskIdsOnlyDeletesUnsyncedTodo() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_1",
+            type = "edit",
+            taskId = "task1",
+            name = "Updated Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val assign1 = TaskAssignmentEntity(
+            id = "assign1",
+            progressStatus = ProgressStatus.TODO,
+            progressStatusDate = Instant.fromEpochMilliseconds(1000L),
+            taskId = "task1",
+            memberId = "member1",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            createDate = Instant.fromEpochMilliseconds(500L),
+            createType = CreateType.AUTO,
+            shouldUpload = false,
+            shouldTransfer = false
+        )
+        val assign2 = TaskAssignmentEntity(
+            id = "assign2",
+            progressStatus = ProgressStatus.DONE,
+            progressStatusDate = Instant.fromEpochMilliseconds(1000L),
+            taskId = "task1",
+            memberId = "member1",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            createDate = Instant.fromEpochMilliseconds(500L),
+            createType = CreateType.AUTO,
+            shouldUpload = false,
+            shouldTransfer = false
+        )
+        val assign3 = TaskAssignmentEntity(
+            id = "assign3",
+            progressStatus = ProgressStatus.WONT_DO,
+            progressStatusDate = Instant.fromEpochMilliseconds(1000L),
+            taskId = "task1",
+            memberId = "member1",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            createDate = Instant.fromEpochMilliseconds(500L),
+            createType = CreateType.AUTO,
+            shouldUpload = false,
+            shouldTransfer = false
+        )
+        val assign4 = TaskAssignmentEntity(
+            id = "assign4",
+            progressStatus = ProgressStatus.TODO,
+            progressStatusDate = Instant.fromEpochMilliseconds(1000L),
+            taskId = "task1",
+            memberId = "member1",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            createDate = Instant.fromEpochMilliseconds(500L),
+            createType = CreateType.AUTO,
+            shouldUpload = true,
+            shouldTransfer = true
+        )
+        database.taskAssignmentDao.insert(listOf(assign1, assign2, assign3, assign4))
+
+        fakeAlarmHandler.schedule(
+            listOf(
+                com.ramitsuri.choresclient.model.entities.AssignmentAlarm(
+                    assignmentId = "assign1",
+                    showAtTime = LocalDateTime(2025, 1, 15, 10, 0)
+                )
+            )
+        )
+
+        val mockEngine = MockEngine { request ->
+            assertEquals("/tasks/batch", request.url.encodedPath)
+            respond(
+                content = """{"successfulRequestIds":["outbox_1"],"deleteTaskAssignmentsTaskIds":["task1"]}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val client = HttpClient(mockEngine) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            defaultRequest { contentType(ContentType.Application.Json) }
+        }
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+
+        val repository = DefaultTasksRepository(
+            api = api,
+            taskDao = database.taskDao,
+            taskOutboxDao = database.taskOutboxDao,
+            taskAssignmentDao = database.taskAssignmentDao,
+            memberDao = database.memberDao,
+            houseDao = database.houseDao,
+            memberHouseAssociationDao = database.memberHouseAssociationDao,
+            taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
+        )
+
+        val uploadedIds = repository.uploadLocal()
+        assertEquals(1, uploadedIds.size)
+
+        val remainingAssignments = database.taskAssignmentDao.getAll().map { it.id }.toSet()
+        assertEquals(3, remainingAssignments.size)
+        assertTrue(remainingAssignments.contains("assign2"))
+        assertTrue(remainingAssignments.contains("assign3"))
+        assertTrue(remainingAssignments.contains("assign4"))
+        assertTrue(!remainingAssignments.contains("assign1"))
+
+        // Verify alarm for assign1 cancelled
+        assertEquals(null, fakeAlarmHandler.get("assign1"))
+        // Verify delayed download requested
+        assertTrue(fakeContentDownloadRequestHandler.delayedDownloadRequested)
     }
 
     private class FakeTaskUploadRequestHandler : TaskUploadRequestHandler {
@@ -367,6 +508,29 @@ class TasksRepositoryTest {
         }
 
         override fun getUploadStatusFlow(): Flow<SyncStatus> {
+            return flowOf(SyncStatus())
+        }
+    }
+
+    private class FakeContentDownloadRequestHandler : ContentDownloadRequestHandler {
+        var delayedDownloadRequested = false
+
+        override fun requestImmediateDownload(
+            forceDownload: Boolean,
+            forceRemindPastDue: Boolean,
+            forceRemindFuture: Boolean
+        ): Flow<Boolean> {
+            return flowOf(true)
+        }
+
+        override fun requestDelayedDownload(
+            forceRemindPastDue: Boolean,
+            forceRemindFuture: Boolean
+        ) {
+            delayedDownloadRequested = true
+        }
+
+        override fun getSyncStatusFlow(): Flow<SyncStatus> {
             return flowOf(SyncStatus())
         }
     }

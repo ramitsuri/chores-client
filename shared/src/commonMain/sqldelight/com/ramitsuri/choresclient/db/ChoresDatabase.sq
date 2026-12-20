@@ -37,6 +37,14 @@ selectAssignmentsForUpload:
 SELECT * FROM TaskAssignmentEntity
 WHERE shouldUpload = 1;
 
+selectIdsForUpload:
+SELECT id FROM TaskAssignmentEntity
+WHERE shouldUpload = 1;
+
+selectTodoAssignmentIdsForTasks:
+SELECT id FROM TaskAssignmentEntity
+WHERE taskId IN ? AND progressStatus = 1 AND shouldUpload = 0;
+
 updateAssignment:
 UPDATE TaskAssignmentEntity
 SET progressStatus = ?, progressStatusDate = ?, shouldUpload = ?, shouldTransfer = ?
@@ -67,7 +75,7 @@ WHERE progressStatus = 3 OR progressStatus = 4;
 
 deleteTodo:
 DELETE FROM TaskAssignmentEntity
-WHERE progressStatus = 1;
+WHERE progressStatus = 1 AND shouldUpload = 0;
 
 deleteOldCompleted:
 DELETE FROM TaskAssignmentEntity
@@ -81,7 +89,7 @@ WHERE id IN (?);
 
 deleteAssignmentsForTasks:
 DELETE FROM TaskAssignmentEntity
-WHERE taskId IN ?;
+WHERE taskId IN ? AND progressStatus = 1 AND shouldUpload = 0;
 
 /**
  * MEMBER

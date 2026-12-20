@@ -16,6 +16,8 @@ import com.ramitsuri.choresclient.model.view.TaskDetails
 import com.ramitsuri.choresclient.network.api.TasksApi
 import com.ramitsuri.choresclient.network.model.TaskBatchDto
 import com.ramitsuri.choresclient.network.model.toTaskEntity
+import com.ramitsuri.choresclient.reminder.AlarmHandler
+import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.TaskUploadRequestHandler
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +42,8 @@ class DefaultTasksRepository(
     private val houseDao: HouseDao,
     private val memberHouseAssociationDao: MemberHouseAssociationDao,
     private val taskUploadRequestHandler: TaskUploadRequestHandler,
+    private val alarmHandler: AlarmHandler,
+    private val contentDownloadRequestHandler: ContentDownloadRequestHandler,
 ) : TasksRepository, KoinComponent {
 
     private val logger: LogHelper by inject()
@@ -102,7 +106,10 @@ class DefaultTasksRepository(
                 taskOutboxDao.delete(succeededClientRequestIds)
 
                 if (batchResponse.deleteTaskAssignmentsTaskIds.isNotEmpty()) {
+                    val deletedIds = taskAssignmentDao.getTodoForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
+                    alarmHandler.cancel(deletedIds)
                     taskAssignmentDao.deleteForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
+                    contentDownloadRequestHandler.requestDelayedDownload()
                 }
 
                 if (batchResponse.tasks.isNotEmpty()) {
