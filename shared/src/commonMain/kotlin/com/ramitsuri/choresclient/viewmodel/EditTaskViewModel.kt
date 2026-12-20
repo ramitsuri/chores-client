@@ -79,13 +79,15 @@ class EditTaskViewModel(
     }
 
     fun editTaskRequested() {
-        _state.update {
-            it.copy(loading = true)
-        }
         val value = _state.value
         if (!value.enableEditTask) {
             return
         }
+
+        _state.update {
+            it.copy(loading = true)
+        }
+
         val repeatUnit = value.repeatUnits.first { it.getIsSelected() }.toRepeatUnit()
 
         if (areNewValuesSameAsOriginal(value)) {
@@ -104,11 +106,14 @@ class EditTaskViewModel(
             return
         }
 
+        val trimmedName = value.taskName.trim()
+        val trimmedDescription = value.taskDescription.trim()
+
         viewModelScope.launch(dispatchers.main) {
             val result = tasksRepository.editTask(
                 taskId = task.id,
-                name = value.taskName,
-                description = value.taskDescription,
+                name = trimmedName,
+                description = trimmedDescription,
                 dueDateTime = LocalDateTime(date = value.date, time = value.time),
                 repeatValue = value.repeatValue.toLong(),
                 repeatUnit = repeatUnit,
@@ -142,6 +147,7 @@ class EditTaskViewModel(
         _state.update {
             it.copy(taskDescription = newDescription)
         }
+        updateCanEditTask()
     }
 
     fun onRepeatValueUpdated(newRepeatValue: String) {
@@ -149,6 +155,7 @@ class EditTaskViewModel(
         _state.update {
             it.copy(repeatValue = repeatValue)
         }
+        updateCanEditTask()
     }
 
     fun onRepeatUnitSelected(newRepeatUnitKeyString: String) {
@@ -161,6 +168,7 @@ class EditTaskViewModel(
                         item.duplicate(selected = item.getId() == newRepeatUnitKeyString)
                     })
             }
+            updateCanEditTask()
         }
     }
 
@@ -197,6 +205,7 @@ class EditTaskViewModel(
                 rotateMember = task.rotateMember,
             )
         }
+        updateCanEditTask()
     }
 
     fun onDatePicked(dateMillis: Long) {
@@ -237,7 +246,21 @@ class EditTaskViewModel(
 
     private fun updateCanEditTask() {
         val value = _state.value
-        val canEdit = value.taskName.isNotEmpty()
+        val repeatUnit = value.repeatUnits.firstOrNull { it.getIsSelected() }?.toRepeatUnit() ?: RepeatUnit.NONE
+
+        val isRepeatingUnit = repeatUnit in setOf(
+            RepeatUnit.HOUR,
+            RepeatUnit.DAY,
+            RepeatUnit.WEEK,
+            RepeatUnit.MONTH,
+            RepeatUnit.YEAR
+        )
+        val isRepeatValueValid = !isRepeatingUnit || value.repeatValue >= 1
+
+        val canEdit = value.taskName.isNotBlank() &&
+                value.taskName.length <= 50 &&
+                value.taskDescription.length <= 250 &&
+                isRepeatValueValid
 
         _state.update {
             it.copy(enableEditTask = canEdit)

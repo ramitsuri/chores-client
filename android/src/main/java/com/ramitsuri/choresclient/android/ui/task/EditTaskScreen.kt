@@ -107,7 +107,7 @@ fun EditTaskScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(viewState, focusRequester) {
+    LaunchedEffect(focusRequester) {
         if (viewState.taskName.isNotEmpty() && !viewState.loading) {
             delay(100)
             try {

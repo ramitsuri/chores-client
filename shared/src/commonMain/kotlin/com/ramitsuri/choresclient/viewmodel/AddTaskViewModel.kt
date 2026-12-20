@@ -2,6 +2,7 @@ package com.ramitsuri.choresclient.viewmodel
 
 import com.ramitsuri.choresclient.data.settings.PrefManager
 import com.ramitsuri.choresclient.model.Result
+import com.ramitsuri.choresclient.model.enums.ActiveStatus
 import com.ramitsuri.choresclient.model.enums.RepeatUnit
 import com.ramitsuri.choresclient.model.view.AddTaskViewState
 import com.ramitsuri.choresclient.model.view.HouseSelectionItem
@@ -68,28 +69,30 @@ class AddTaskViewModel(
             if (selectedHouseId != null) {
                 populateMembers(selectedHouseId)
             }
+            updateCanAddTask()
         }
     }
 
     fun addTaskRequested() {
-        _state.update {
-            it.copy(loading = true)
-        }
         val value = _state.value
-        if (!value.enableAddTask) {
-            return
-        }
-        val repeatUnit = value.repeatUnits.first { it.getIsSelected() }.toRepeatUnit()
         val houseId = value.houses.firstOrNull { it.getIsSelected() }?.getId()
         val memberId = value.members.firstOrNull { it.getIsSelected() }?.getId()
-        if (houseId == null || memberId == null) {
+        if (!value.enableAddTask || houseId == null || memberId == null) {
             return
         }
 
+        _state.update {
+            it.copy(loading = true)
+        }
+
+        val repeatUnit = value.repeatUnits.first { it.getIsSelected() }.toRepeatUnit()
+        val trimmedName = value.taskName.trim()
+        val trimmedDescription = value.taskDescription.trim().ifEmpty { trimmedName }
+
         viewModelScope.launch(dispatchers.main) {
             val result = tasksRepository.addTask(
-                name = value.taskName,
-                description = value.taskDescription.ifEmpty { value.taskName },
+                name = trimmedName,
+                description = trimmedDescription,
                 dueDateTime = LocalDateTime(date = value.date, time = value.time),
                 repeatValue = value.repeatValue.toLong(),
                 repeatUnit = repeatUnit,
@@ -130,6 +133,7 @@ class AddTaskViewModel(
         _state.update {
             it.copy(taskDescription = newDescription)
         }
+        updateCanAddTask()
     }
 
     fun onRepeatValueUpdated(newRepeatValue: String) {
@@ -137,6 +141,7 @@ class AddTaskViewModel(
         _state.update {
             it.copy(repeatValue = repeatValue)
         }
+        updateCanAddTask()
     }
 
     fun onRepeatUnitSelected(newRepeatUnitKeyString: String) {
@@ -149,6 +154,7 @@ class AddTaskViewModel(
                         item.duplicate(selected = item.getId() == newRepeatUnitKeyString)
                     })
             }
+            updateCanAddTask()
         }
     }
 
@@ -184,6 +190,7 @@ class AddTaskViewModel(
                 rotateMember = false,
             )
         }
+        updateCanAddTask()
     }
 
     fun onHouseSelected(newHouseId: String) {
@@ -198,8 +205,8 @@ class AddTaskViewModel(
         }
         viewModelScope.launch {
             populateMembers(newHouseId)
+            updateCanAddTask()
         }
-        updateCanAddTask()
     }
 
     fun onMemberSelected(newMemberId: String) {
@@ -242,10 +249,23 @@ class AddTaskViewModel(
         val value = _state.value
         val house = value.houses.firstOrNull { it.getIsSelected() }
         val member = value.members.firstOrNull { it.getIsSelected() }
+        val repeatUnit = value.repeatUnits.firstOrNull { it.getIsSelected() }?.toRepeatUnit() ?: RepeatUnit.NONE
+
+        val isRepeatingUnit = repeatUnit in setOf(
+            RepeatUnit.HOUR,
+            RepeatUnit.DAY,
+            RepeatUnit.WEEK,
+            RepeatUnit.MONTH,
+            RepeatUnit.YEAR
+        )
+        val isRepeatValueValid = !isRepeatingUnit || value.repeatValue >= 1
 
         val canAdd = house != null &&
                 member != null &&
-                value.taskName.isNotEmpty()
+                value.taskName.isNotBlank() &&
+                value.taskName.length <= 50 &&
+                value.taskDescription.length <= 250 &&
+                isRepeatValueValid
 
         _state.update {
             it.copy(enableAddTask = canAdd)
@@ -254,11 +274,12 @@ class AddTaskViewModel(
 
     private suspend fun populateHouses() {
         val houses = syncRepository.getHouses()
+        val defaultHouse = houses.firstOrNull { it.status == ActiveStatus.ACTIVE } ?: houses.firstOrNull()
         val houseSelectionItems = houses
-            .mapIndexed { index, house ->
+            .map { house ->
                 HouseSelectionItem(
                     house = house,
-                    selected = index == 0
+                    selected = house.id == defaultHouse?.id
                 )
             }
 
@@ -268,14 +289,22 @@ class AddTaskViewModel(
     }
 
     private suspend fun populateMembers(selectedHouseId: String) {
+        val loggedInMemberId = prefManager.getLoggedInMemberId()
         val members = syncRepository.getMemberHouseAssociationsForHouses(selectedHouseId)
-        val memberSelectionItems = members
             .map { it.member }
             .distinct()
+
+        val hasLoggedInMember = loggedInMemberId != null && members.any { it.id == loggedInMemberId }
+        val memberSelectionItems = members
             .mapIndexed { index, member ->
+                val selected = if (hasLoggedInMember) {
+                    member.id == loggedInMemberId
+                } else {
+                    index == 0
+                }
                 MemberSelectionItem(
                     member = member,
-                    selected = index == 0
+                    selected = selected
                 )
             }
 
