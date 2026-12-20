@@ -55,14 +55,24 @@ class SettingsViewModel(
                 forceDownload = true,
                 forceRemindPastDue = true,
                 forceRemindFuture = true,
-            ).collect { running ->
-                _state.update {
-                    it.copy(
-                        syncViewState = it.syncViewState.copy(
-                            loading = running,
-                            lastSyncTime = prefManager.getLastSyncTime()
+            ).collect { syncState ->
+                if (syncState.isTerminal) {
+                    _state.update {
+                        it.copy(
+                            syncViewState = it.syncViewState.copy(
+                                loading = false,
+                                lastSyncTime = prefManager.getLastSyncTime()
+                            )
                         )
-                    )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            syncViewState = it.syncViewState.copy(
+                                loading = true
+                            )
+                        )
+                    }
                 }
             }
         }

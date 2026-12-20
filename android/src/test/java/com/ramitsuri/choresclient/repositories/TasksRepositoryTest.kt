@@ -19,6 +19,7 @@ import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.DispatcherProvider
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
+import com.ramitsuri.choresclient.utils.SyncWorkState
 import com.ramitsuri.choresclient.utils.TaskUploadRequestHandler
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -628,8 +629,8 @@ class TasksRepositoryTest {
             forceDownload: Boolean,
             forceRemindPastDue: Boolean,
             forceRemindFuture: Boolean
-        ): Flow<Boolean> {
-            return flowOf(true)
+        ): Flow<SyncWorkState> {
+            return flowOf(SyncWorkState.SUCCEEDED)
         }
 
         override fun requestDelayedDownload(

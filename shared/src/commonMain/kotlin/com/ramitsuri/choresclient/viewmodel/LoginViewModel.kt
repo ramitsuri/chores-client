@@ -2,11 +2,14 @@ package com.ramitsuri.choresclient.viewmodel
 
 import com.ramitsuri.choresclient.data.settings.PrefManager
 import com.ramitsuri.choresclient.model.Result
+import com.ramitsuri.choresclient.model.error.Error
 import com.ramitsuri.choresclient.model.view.DebugButtonAction
 import com.ramitsuri.choresclient.model.view.LoginDebugViewState
 import com.ramitsuri.choresclient.model.view.LoginViewState
 import com.ramitsuri.choresclient.repositories.LoginRepository
 import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
+import com.ramitsuri.choresclient.utils.PushMessageTokenUploadHandler
+import com.ramitsuri.choresclient.utils.SyncWorkState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -15,6 +18,7 @@ import kotlinx.coroutines.launch
 class LoginViewModel(
     private val repository: LoginRepository,
     private val contentDownloadRequestHandler: ContentDownloadRequestHandler,
+    private val pushMessageTokenUploadHandler: PushMessageTokenUploadHandler,
     private val prefManager: PrefManager,
     private val isDebug: Boolean
 ) : ViewModel() {
@@ -41,11 +45,24 @@ class LoginViewModel(
                 }
 
                 is Result.Success -> {
-                    contentDownloadRequestHandler.requestImmediateDownload().collect { completed ->
-                        if (completed) {
-                            setLoggedIn()
-                            _state.update {
-                                it.copy(loading = false)
+                    pushMessageTokenUploadHandler.upload()
+                    contentDownloadRequestHandler.requestImmediateDownload().collect { syncState ->
+                        when (syncState) {
+                            SyncWorkState.SUCCEEDED -> {
+                                setLoggedIn()
+                                _state.update {
+                                    it.copy(loading = false)
+                                }
+                            }
+
+                            SyncWorkState.FAILED, SyncWorkState.CANCELLED -> {
+                                _state.update {
+                                    it.copy(loading = false, error = Error.Unknown(null))
+                                }
+                            }
+
+                            SyncWorkState.ENQUEUED, SyncWorkState.RUNNING, SyncWorkState.UNKNOWN -> {
+                                // Waiting for completion
                             }
                         }
                     }

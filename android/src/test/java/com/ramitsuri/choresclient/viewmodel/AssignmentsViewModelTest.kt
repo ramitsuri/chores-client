@@ -15,6 +15,7 @@ import com.ramitsuri.choresclient.repositories.TaskUploadResult
 import com.ramitsuri.choresclient.repositories.TasksRepository
 import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.SyncStatus
+import com.ramitsuri.choresclient.utils.SyncWorkState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -196,7 +197,7 @@ class AssignmentsViewModelTest {
             forceDownload: Boolean,
             forceRemindPastDue: Boolean,
             forceRemindFuture: Boolean
-        ): Flow<Boolean> = flowOf(true)
+        ): Flow<SyncWorkState> = flowOf(SyncWorkState.SUCCEEDED)
 
         override fun requestDelayedDownload(
             forceRemindPastDue: Boolean,

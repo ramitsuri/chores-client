@@ -12,7 +12,9 @@ import com.ramitsuri.choresclient.model.error.EditTaskError
 import com.ramitsuri.choresclient.model.error.Error
 import com.ramitsuri.choresclient.model.error.PushTokenError
 import com.ramitsuri.choresclient.repositories.PushMessageTokenRepository
+import com.ramitsuri.choresclient.utils.PushMessageTokenUploadHandler
 import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 import org.koin.core.component.inject
 import com.ramitsuri.choresclient.model.Result as InternalResult
 
@@ -48,8 +50,12 @@ class PushMessageTokenUploader(
         }
     }
 
-    companion object {
+    companion object : PushMessageTokenUploadHandler, KoinComponent {
         private const val WORK_NAME = "PushMessageTokenUploader"
+
+        override fun upload() {
+            upload(get<Context>())
+        }
 
         fun upload(context: Context) {
             val constraints = Constraints.Builder()

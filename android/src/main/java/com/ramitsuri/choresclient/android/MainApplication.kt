@@ -30,6 +30,7 @@ import com.ramitsuri.choresclient.utils.AppLifecycleObserver
 import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.DispatcherProvider
 import com.ramitsuri.choresclient.utils.LogHelper
+import com.ramitsuri.choresclient.utils.PushMessageTokenUploadHandler
 import com.ramitsuri.choresclient.utils.TaskUploadRequestHandler
 import kotlin.time.Clock
 import com.ramitsuri.choresclient.viewmodel.AddTaskViewModel
@@ -62,8 +63,8 @@ class MainApplication : Application(), KoinComponent {
 
         createNotificationChannels()
         enqueueWorkers()
-        PushMessageTokenUploader.upload(this)
         setDeviceIdIfNecessary()
+        PushMessageTokenUploader.upload(this)
     }
 
     private fun createNotificationChannels() {
@@ -138,6 +139,10 @@ class MainApplication : Application(), KoinComponent {
                     TaskUploadWorker
                 }
 
+                factory<PushMessageTokenUploadHandler> {
+                    PushMessageTokenUploader
+                }
+
                 factory<CompletedByOthersNotificationHandler> {
                     AndroidCompletedByOthersNotificationHandler(
                         get<Context>(),
@@ -175,6 +180,7 @@ class MainApplication : Application(), KoinComponent {
                     LoginViewModel(
                         get<LoginRepository>(),
                         get<ContentDownloadRequestHandler>(),
+                        get<PushMessageTokenUploadHandler>(),
                         get<PrefManager>(),
                         get<AppInfo>().isDebug
                     )

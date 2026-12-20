@@ -21,6 +21,7 @@ import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.ContentDownloader
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
+import com.ramitsuri.choresclient.utils.SyncWorkState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
@@ -113,7 +114,7 @@ class ContentDownloadWorker(
             forceDownload: Boolean,
             forceRemindPastDue: Boolean,
             forceRemindFuture: Boolean
-        ): Flow<Boolean> {
+        ): Flow<SyncWorkState> {
             logger.v(TAG, "Immediate download scheduled")
             return enqueue(
                 get<Context>(),
@@ -163,7 +164,7 @@ class ContentDownloadWorker(
             forceRemindPastDue: Boolean,
             forceRemindFuture: Boolean,
             expedite: Boolean = false,
-        ): Flow<Boolean> {
+        ): Flow<SyncWorkState> {
             val inputData = workDataOf(
                 FORCE_DOWNLOAD_ARG to forceDownload,
                 FORCE_REMIND_PAST_DUE_ARG to forceRemindPastDue,
@@ -200,7 +201,14 @@ class ContentDownloadWorker(
 
             return WorkManager.getInstance(context).getWorkInfoByIdFlow(workRequest.id)
                 .map { workInfo ->
-                    workInfo?.progress?.getBoolean(RUNNING_STATUS, false) ?: false
+                    when (workInfo?.state) {
+                        WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> SyncWorkState.ENQUEUED
+                        WorkInfo.State.RUNNING -> SyncWorkState.RUNNING
+                        WorkInfo.State.SUCCEEDED -> SyncWorkState.SUCCEEDED
+                        WorkInfo.State.FAILED -> SyncWorkState.FAILED
+                        WorkInfo.State.CANCELLED -> SyncWorkState.CANCELLED
+                        null -> SyncWorkState.UNKNOWN
+                    }
                 }
         }
 
