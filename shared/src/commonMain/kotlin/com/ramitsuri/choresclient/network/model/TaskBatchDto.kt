@@ -10,10 +10,18 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class FailedTaskRequestDto(
+    val clientRequestId: String,
+    val reason: String,
+    val retryable: Boolean,
+)
+
+@Serializable
 data class TaskBatchResponseDto(
     val successfulRequestIds: List<String> = emptyList(),
     val deleteTaskAssignmentsTaskIds: List<String> = emptyList(),
-    val tasks: List<TaskDto> = emptyList()
+    val tasks: List<TaskDto> = emptyList(),
+    val failedRequests: List<FailedTaskRequestDto> = emptyList(),
 )
 
 @Serializable

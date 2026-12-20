@@ -731,6 +731,200 @@ class TasksRepositoryTest {
         assertEquals("D2", taskFromGet?.description)
     }
 
+    @Test
+    fun testUploadLocal_nonRetryableFailure_removedFromOutbox() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_1",
+            type = "add",
+            taskId = null,
+            name = "New Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val mockEngine = MockEngine { request ->
+            assertEquals("/tasks/batch", request.url.encodedPath)
+            respond(
+                content = """
+                    {
+                        "successfulRequestIds": [],
+                        "deleteTaskAssignmentsTaskIds": [],
+                        "failedRequests": [
+                            {
+                                "clientRequestId": "outbox_1",
+                                "reason": "House not found",
+                                "retryable": false
+                            }
+                        ]
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val repository = createRepository(mockEngine)
+
+        val result = repository.uploadLocalWithResult()
+        assertTrue(result is TaskUploadResult.Success)
+        val successResult = result as TaskUploadResult.Success
+        assertTrue(successResult.ids.isEmpty())
+
+        val pendingAfter = database.taskOutboxDao.getOutboxItems()
+        assertTrue(pendingAfter.isEmpty())
+    }
+
+    @Test
+    fun testUploadLocal_retryableFailure_staysInOutboxAndReturnsFailure() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_1",
+            type = "add",
+            taskId = null,
+            name = "New Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val mockEngine = MockEngine { request ->
+            assertEquals("/tasks/batch", request.url.encodedPath)
+            respond(
+                content = """
+                    {
+                        "successfulRequestIds": [],
+                        "deleteTaskAssignmentsTaskIds": [],
+                        "failedRequests": [
+                            {
+                                "clientRequestId": "outbox_1",
+                                "reason": "Database locked",
+                                "retryable": true
+                            }
+                        ]
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val repository = createRepository(mockEngine)
+
+        val result = repository.uploadLocalWithResult()
+        assertTrue(result is TaskUploadResult.Failure)
+        val failureResult = result as TaskUploadResult.Failure
+        assertTrue(failureResult.retryable)
+
+        val pendingAfter = database.taskOutboxDao.getOutboxItems()
+        assertEquals(1, pendingAfter.size)
+        assertEquals("outbox_1", pendingAfter.first().id)
+    }
+
+    @Test
+    fun testUploadLocal_mixedSuccessRetryableAndNonRetryable() = runTest {
+        val item1 = TaskOutboxEntity(
+            id = "outbox_success",
+            type = "add",
+            taskId = null,
+            name = "Task 1",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        val item2 = TaskOutboxEntity(
+            id = "outbox_non_retryable",
+            type = "add",
+            taskId = null,
+            name = "Task 2",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        val item3 = TaskOutboxEntity(
+            id = "outbox_retryable",
+            type = "add",
+            taskId = null,
+            name = "Task 3",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(item1)
+        database.taskOutboxDao.insert(item2)
+        database.taskOutboxDao.insert(item3)
+
+        val mockEngine = MockEngine { request ->
+            assertEquals("/tasks/batch", request.url.encodedPath)
+            respond(
+                content = """
+                    {
+                        "successfulRequestIds": ["outbox_success"],
+                        "deleteTaskAssignmentsTaskIds": [],
+                        "failedRequests": [
+                            {
+                                "clientRequestId": "outbox_non_retryable",
+                                "reason": "Invalid data",
+                                "retryable": false
+                            },
+                            {
+                                "clientRequestId": "outbox_retryable",
+                                "reason": "Server busy",
+                                "retryable": true
+                            }
+                        ]
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+        val repository = createRepository(mockEngine)
+
+        val result = repository.uploadLocalWithResult()
+        assertTrue(result is TaskUploadResult.Failure)
+        val failureResult = result as TaskUploadResult.Failure
+        assertTrue(failureResult.retryable)
+
+        val pendingAfter = database.taskOutboxDao.getOutboxItems()
+        assertEquals(1, pendingAfter.size)
+        assertEquals("outbox_retryable", pendingAfter.first().id)
+    }
+
     private fun createRepository(mockEngine: MockEngine = MockEngine { respond("", HttpStatusCode.OK) }): DefaultTasksRepository {
         val client = HttpClient(mockEngine) {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }

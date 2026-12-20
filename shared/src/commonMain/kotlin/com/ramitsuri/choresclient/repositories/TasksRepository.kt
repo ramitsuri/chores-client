@@ -114,6 +114,24 @@ class DefaultTasksRepository(
 
                 taskOutboxDao.delete(succeededClientRequestIds)
 
+                val failedRequests = batchResponse.failedRequests
+                val nonRetryableFailures = failedRequests.filter { !it.retryable }
+                if (nonRetryableFailures.isNotEmpty()) {
+                    logger.v(
+                        TAG,
+                        "Non-retryable failed requests: ${nonRetryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
+                    )
+                    taskOutboxDao.delete(nonRetryableFailures.map { it.clientRequestId })
+                }
+
+                val retryableFailures = failedRequests.filter { it.retryable }
+                if (retryableFailures.isNotEmpty()) {
+                    logger.v(
+                        TAG,
+                        "Retryable failed requests: ${retryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
+                    )
+                }
+
                 if (batchResponse.deleteTaskAssignmentsTaskIds.isNotEmpty()) {
                     val deletedIds = taskAssignmentDao.getTodoForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
                     alarmHandler.cancel(deletedIds)
@@ -126,7 +144,11 @@ class DefaultTasksRepository(
                     taskDao.insert(taskEntities)
                 }
 
-                TaskUploadResult.Success(succeededClientRequestIds)
+                if (retryableFailures.isNotEmpty()) {
+                    TaskUploadResult.Failure(retryable = true)
+                } else {
+                    TaskUploadResult.Success(succeededClientRequestIds)
+                }
             }
         }
     }

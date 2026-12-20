@@ -115,5 +115,69 @@ class TasksApiTest {
         assertEquals("req2", data.successfulRequestIds[1])
         assertEquals(1, data.deleteTaskAssignmentsTaskIds.size)
         assertEquals("task2", data.deleteTaskAssignmentsTaskIds[0])
+        assertTrue(data.failedRequests.isEmpty())
+    }
+
+    @Test
+    fun testBatchTasksSuccess_withFailedRequests() = runTest {
+        val responseJson = """
+            {
+                "successfulRequestIds": ["req1"],
+                "deleteTaskAssignmentsTaskIds": [],
+                "tasks": [],
+                "failedRequests": [
+                    {
+                        "clientRequestId": "req2",
+                        "reason": "Task not found",
+                        "retryable": false
+                    },
+                    {
+                        "clientRequestId": "req3",
+                        "reason": "Database locked",
+                        "retryable": true
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val mockEngine = MockEngine { request ->
+            assertEquals("/tasks/batch", request.url.encodedPath)
+            respond(
+                content = responseJson,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json")
+            )
+        }
+
+        val client = HttpClient(mockEngine) {
+            install(ContentNegotiation) {
+                json(Json { ignoreUnknownKeys = true })
+            }
+        }
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+
+        val batchRequests = listOf(
+            TaskBatchDto.Add(
+                name = "Task 1",
+                description = "Desc 1",
+                dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+                houseId = "house1",
+                memberId = "member1",
+                clientRequestId = "req1"
+            )
+        )
+
+        val result = api.batchTasks(batchRequests)
+        assertTrue(result is Result.Success)
+        val data = (result as Result.Success).data
+        assertEquals(1, data.successfulRequestIds.size)
+        assertEquals("req1", data.successfulRequestIds[0])
+        assertEquals(2, data.failedRequests.size)
+        assertEquals("req2", data.failedRequests[0].clientRequestId)
+        assertEquals("Task not found", data.failedRequests[0].reason)
+        assertEquals(false, data.failedRequests[0].retryable)
+        assertEquals("req3", data.failedRequests[1].clientRequestId)
+        assertEquals("Database locked", data.failedRequests[1].reason)
+        assertEquals(true, data.failedRequests[1].retryable)
     }
 }
