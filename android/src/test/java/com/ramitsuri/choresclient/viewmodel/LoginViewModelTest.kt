@@ -82,6 +82,7 @@ class LoginViewModelTest {
         testScheduler.advanceUntilIdle()
 
         assertTrue(fakePushTokenUploader.uploadCalled)
+        assertTrue(fakeContentDownloadRequestHandler.lastForceDownload == true)
         assertFalse(viewModel.isLoggedIn.value)
         assertTrue(viewModel.state.value.loading)
 
@@ -118,6 +119,7 @@ class LoginViewModelTest {
         testScheduler.advanceUntilIdle()
 
         assertTrue(fakePushTokenUploader.uploadCalled)
+        assertTrue(fakeContentDownloadRequestHandler.lastForceDownload == true)
         assertFalse(viewModel.isLoggedIn.value)
 
         fakeContentDownloadRequestHandler.stateFlow.value = SyncWorkState.FAILED
@@ -225,12 +227,16 @@ class LoginViewModelTest {
 
     private class FakeContentDownloadRequestHandler : ContentDownloadRequestHandler {
         val stateFlow = MutableStateFlow(SyncWorkState.UNKNOWN)
+        var lastForceDownload: Boolean? = null
 
         override fun requestImmediateDownload(
             forceDownload: Boolean,
             forceRemindPastDue: Boolean,
             forceRemindFuture: Boolean
-        ): Flow<SyncWorkState> = stateFlow
+        ): Flow<SyncWorkState> {
+            lastForceDownload = forceDownload
+            return stateFlow
+        }
 
         override fun requestDelayedDownload(
             forceRemindPastDue: Boolean,

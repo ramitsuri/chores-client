@@ -20,8 +20,10 @@ import com.ramitsuri.choresclient.repositories.TasksRepository
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
 import com.ramitsuri.choresclient.utils.TaskUploadRequestHandler
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import org.koin.core.component.inject
@@ -46,8 +48,11 @@ class TaskUploadWorker(
             logger.v(TAG, "Upload run complete")
             return when (uploadResult) {
                 is TaskUploadResult.Failure -> {
-                    if (uploadResult.retryable) {
+                    if (uploadResult.retryable && runAttemptCount < MAX_RETRY_ATTEMPTS) {
                         Result.retry()
+                    } else if (uploadResult.retryable) {
+                        logger.v(TAG, "Max retry attempts ($MAX_RETRY_ATTEMPTS) reached, failing")
+                        Result.failure()
                     } else {
                         Result.success()
                     }
@@ -58,7 +63,9 @@ class TaskUploadWorker(
             }
         } finally {
             isRunning.set(false)
-            setProgress(workDataOf(RUNNING_STATUS to false))
+            withContext(NonCancellable) {
+                setProgress(workDataOf(RUNNING_STATUS to false))
+            }
         }
     }
 
@@ -80,6 +87,7 @@ class TaskUploadWorker(
         private const val TAG = "TaskUploadWorker"
         private const val NOTIFICATION_ID = NotificationId.TASK_UPLOAD_FOREGROUND_WORKER
         private const val RUNNING_STATUS = "running_status"
+        private const val MAX_RETRY_ATTEMPTS = 5
 
         private val isRunning = AtomicBoolean(false)
         private val logger: LogHelper by inject()

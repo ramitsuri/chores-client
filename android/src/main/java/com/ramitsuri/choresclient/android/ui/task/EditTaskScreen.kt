@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,8 +108,11 @@ fun EditTaskScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(focusRequester) {
-        if (viewState.taskName.isNotEmpty() && !viewState.loading) {
+    var hasRequestedFocus by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(viewState.loading, focusRequester) {
+        if (!hasRequestedFocus && viewState.taskName.isNotEmpty() && !viewState.loading) {
+            hasRequestedFocus = true
             delay(100)
             try {
                 focusRequester.requestFocus()

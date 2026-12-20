@@ -14,6 +14,7 @@ import com.ramitsuri.choresclient.model.enums.ActiveStatus
 import com.ramitsuri.choresclient.model.enums.CreateType
 import com.ramitsuri.choresclient.model.enums.ProgressStatus
 import com.ramitsuri.choresclient.model.enums.RepeatUnit
+import com.ramitsuri.choresclient.model.error.EditTaskError
 import com.ramitsuri.choresclient.network.api.TasksApi
 import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.DispatcherProvider
@@ -32,11 +33,15 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -923,6 +928,91 @@ class TasksRepositoryTest {
         val pendingAfter = database.taskOutboxDao.getOutboxItems()
         assertEquals(1, pendingAfter.size)
         assertEquals("outbox_retryable", pendingAfter.first().id)
+    }
+
+    @Test
+    fun testEditUnsyncedTaskWhileUploadInFlight_waitsForUploadAndReportsTaskNotFound() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_inflight",
+            type = "add",
+            taskId = null,
+            name = "Original Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val uploadStarted = CompletableDeferred<Unit>()
+        val allowUploadToFinish = CompletableDeferred<Unit>()
+        val mockEngine = MockEngine {
+            uploadStarted.complete(Unit)
+            allowUploadToFinish.await()
+            respond(
+                content = """
+                    {
+                        "successfulRequestIds": ["outbox_inflight"],
+                        "deleteTaskAssignmentsTaskIds": [],
+                        "tasks": [
+                            {
+                                "id": "server_task_1",
+                                "name": "Original Task",
+                                "description": "Desc",
+                                "dueDateTime": "2025-01-15T10:00:00",
+                                "repeatValue": 1,
+                                "repeatUnit": 2,
+                                "repeatEndDateTime": null,
+                                "houseId": "house1",
+                                "memberId": "member1",
+                                "rotateMember": false,
+                                "createdDate": "2025-01-15T10:00:00Z",
+                                "status": 1
+                            }
+                        ],
+                        "failedRequests": []
+                    }
+                """.trimIndent(),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            )
+        }
+        val repository = createRepository(mockEngine)
+
+        val uploadJob = launch { repository.uploadLocalWithResult() }
+        uploadStarted.await()
+
+        val editDeferred = async {
+            repository.editTask(
+                taskId = "outbox_inflight",
+                name = "Edited While Uploading",
+                description = null,
+                dueDateTime = null,
+                repeatValue = null,
+                repeatUnit = null,
+                repeatEndDateTime = null,
+                rotateMember = null,
+                status = null,
+            )
+        }
+
+        // Wait until edit has started and is suspended behind uploadMutex
+        yield()
+        assertTrue(!editDeferred.isCompleted)
+
+        allowUploadToFinish.complete(Unit)
+        uploadJob.join()
+        val editResult = editDeferred.await()
+
+        assertTrue(editResult is Result.Failure)
+        assertEquals(EditTaskError.TaskNotFound, (editResult as Result.Failure).error)
+        assertTrue(database.taskOutboxDao.getOutboxItems().isEmpty())
     }
 
     private fun createRepository(mockEngine: MockEngine = MockEngine { respond("", HttpStatusCode.OK) }): DefaultTasksRepository {

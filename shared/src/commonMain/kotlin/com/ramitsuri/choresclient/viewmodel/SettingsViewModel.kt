@@ -12,6 +12,7 @@ import com.ramitsuri.choresclient.utils.DispatcherProvider
 import com.ramitsuri.choresclient.utils.LogHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
@@ -55,25 +56,14 @@ class SettingsViewModel(
                 forceDownload = true,
                 forceRemindPastDue = true,
                 forceRemindFuture = true,
-            ).collect { syncState ->
-                if (syncState.isTerminal) {
-                    _state.update {
-                        it.copy(
-                            syncViewState = it.syncViewState.copy(
-                                loading = false,
-                                lastSyncTime = prefManager.getLastSyncTime()
-                            )
-                        )
-                    }
-                } else {
-                    _state.update {
-                        it.copy(
-                            syncViewState = it.syncViewState.copy(
-                                loading = true
-                            )
-                        )
-                    }
-                }
+            ).first { it.isTerminal }
+            _state.update {
+                it.copy(
+                    syncViewState = it.syncViewState.copy(
+                        loading = false,
+                        lastSyncTime = prefManager.getLastSyncTime()
+                    )
+                )
             }
         }
     }

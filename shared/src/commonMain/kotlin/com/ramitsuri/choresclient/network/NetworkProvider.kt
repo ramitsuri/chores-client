@@ -48,6 +48,7 @@ class NetworkProvider(
         expectSuccess = true
 
         val tokenClient = HttpClient {
+            expectSuccess = true
             install(ContentNegotiation) {
                 json(Json {
                     prettyPrint = true
@@ -95,19 +96,26 @@ class NetworkProvider(
                 }
                 refreshTokens {
                     log.d("Token expired, refreshing")
+                    val memberId = prefManager.getLoggedInMemberId()
+                    val key = prefManager.getKey()
+                    if (memberId.isNullOrBlank() || key.isNullOrBlank()) {
+                        return@refreshTokens null
+                    }
                     val api = provideLoginApi(tokenClient)
                     val repo = provideLoginRepository(api, prefManager)
-                    val loginResult = repo.login(
-                        prefManager.getLoggedInMemberId() ?: "",
-                        prefManager.getKey() ?: ""
-                    )
+                    val loginResult = repo.login(memberId, key)
                     if (loginResult is Result.Failure) {
                         null
                     } else {
-                        BearerTokens(
-                            accessToken = prefManager.getToken() ?: "",
-                            refreshToken = ""
-                        )
+                        val token = prefManager.getToken()
+                        if (token.isNullOrEmpty()) {
+                            null
+                        } else {
+                            BearerTokens(
+                                accessToken = token,
+                                refreshToken = ""
+                            )
+                        }
                     }
                 }
             }

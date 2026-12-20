@@ -22,8 +22,10 @@ import com.ramitsuri.choresclient.utils.ContentDownloader
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
 import com.ramitsuri.choresclient.utils.SyncWorkState
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -58,12 +60,17 @@ class ContentDownloadWorker(
             logger.v(TAG, "Run complete")
             return if (success) {
                 Result.success()
+            } else if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                logger.v(TAG, "Max retry attempts ($MAX_RETRY_ATTEMPTS) reached, failing")
+                Result.failure()
             } else {
                 Result.retry()
             }
         } finally {
             isRunning.set(false)
-            setProgress(workDataOf(RUNNING_STATUS to false))
+            withContext(NonCancellable) {
+                setProgress(workDataOf(RUNNING_STATUS to false))
+            }
         }
     }
 
@@ -90,6 +97,7 @@ class ContentDownloadWorker(
         private const val FORCE_DOWNLOAD_ARG = "force_download"
         private const val FORCE_REMIND_PAST_DUE_ARG = "force_remind_past_due"
         private const val FORCE_REMIND_FUTURE_ARG = "force_remind_future"
+        private const val MAX_RETRY_ATTEMPTS = 5
 
         private val isRunning = AtomicBoolean(false)
 
@@ -199,7 +207,16 @@ class ContentDownloadWorker(
                     workRequest
                 )
 
-            return WorkManager.getInstance(context).getWorkInfoByIdFlow(workRequest.id)
+            val workInfoFlow = if (policy == ExistingWorkPolicy.KEEP) {
+                WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(WORK_NAME_ONE_TIME)
+                    .map { workInfos ->
+                        workInfos.firstOrNull { !it.state.isFinished } ?: workInfos.firstOrNull()
+                    }
+            } else {
+                WorkManager.getInstance(context).getWorkInfoByIdFlow(workRequest.id)
+            }
+
+            return workInfoFlow
                 .map { workInfo ->
                     when (workInfo?.state) {
                         WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> SyncWorkState.ENQUEUED

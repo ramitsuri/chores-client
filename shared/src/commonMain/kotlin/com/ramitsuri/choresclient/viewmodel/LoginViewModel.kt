@@ -12,6 +12,7 @@ import com.ramitsuri.choresclient.utils.PushMessageTokenUploadHandler
 import com.ramitsuri.choresclient.utils.SyncWorkState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -46,24 +47,25 @@ class LoginViewModel(
 
                 is Result.Success -> {
                     pushMessageTokenUploadHandler.upload()
-                    contentDownloadRequestHandler.requestImmediateDownload().collect { syncState ->
-                        when (syncState) {
-                            SyncWorkState.SUCCEEDED -> {
-                                setLoggedIn()
-                                _state.update {
-                                    it.copy(loading = false)
-                                }
+                    val syncState = contentDownloadRequestHandler
+                        .requestImmediateDownload(forceDownload = true)
+                        .first { it.isTerminal }
+                    when (syncState) {
+                        SyncWorkState.SUCCEEDED -> {
+                            setLoggedIn()
+                            _state.update {
+                                it.copy(loading = false)
                             }
+                        }
 
-                            SyncWorkState.FAILED, SyncWorkState.CANCELLED -> {
-                                _state.update {
-                                    it.copy(loading = false, error = Error.Unknown(null))
-                                }
+                        SyncWorkState.FAILED, SyncWorkState.CANCELLED -> {
+                            _state.update {
+                                it.copy(loading = false, error = Error.Unknown(null))
                             }
+                        }
 
-                            SyncWorkState.ENQUEUED, SyncWorkState.RUNNING, SyncWorkState.UNKNOWN -> {
-                                // Waiting for completion
-                            }
+                        SyncWorkState.ENQUEUED, SyncWorkState.RUNNING, SyncWorkState.UNKNOWN -> {
+                            // Unreachable because first { it.isTerminal } only emits terminal states
                         }
                     }
                 }

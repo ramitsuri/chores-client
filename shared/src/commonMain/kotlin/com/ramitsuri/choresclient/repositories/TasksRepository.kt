@@ -56,99 +56,116 @@ class DefaultTasksRepository(
 
     private val logger: LogHelper by inject()
     private val uploadMutex = Mutex()
+    private val outboxMutex = Mutex()
+    private val inFlightAddIds = mutableSetOf<String>()
 
     override suspend fun uploadLocalWithResult(): TaskUploadResult = uploadMutex.withLock {
-        val outboxItems = taskOutboxDao.getOutboxItems()
-        logger.v(TAG, "Outbox items for upload: ${outboxItems.joinToString { it.id }}")
-        if (outboxItems.isEmpty()) {
-            return@withLock TaskUploadResult.NothingToUpload
+        val outboxItems = outboxMutex.withLock {
+            val items = taskOutboxDao.getOutboxItems()
+            inFlightAddIds.clear()
+            items.filter { it.type == "add" }.mapTo(inFlightAddIds) { it.id }
+            items
         }
-
-        val batchRequests = outboxItems.map { item ->
-            val clientRequestId = item.id
-            val repeatUnit = if (item.repeatUnit == RepeatUnit.NONE) null else item.repeatUnit
-            val repeatValue = if (item.repeatUnit == RepeatUnit.NONE) null else item.repeatValue?.toInt()
-
-            if (item.type == "add") {
-                TaskBatchDto.Add(
-                    name = item.name ?: "",
-                    description = item.description ?: "",
-                    dueDateTime = item.dueDateTime ?: Clock.System.now().toLocalDateTime(TimeZone.UTC),
-                    houseId = item.houseId ?: "",
-                    memberId = item.memberId ?: "",
-                    clientRequestId = clientRequestId,
-                    repeatValue = repeatValue,
-                    repeatUnit = repeatUnit,
-                    repeatEndDateTime = item.repeatEndDateTime,
-                    rotateMember = item.rotateMember,
-                    status = item.status ?: ActiveStatus.ACTIVE,
-                )
-            } else {
-                TaskBatchDto.Edit(
-                    taskId = item.taskId ?: "",
-                    clientRequestId = clientRequestId,
-                    name = item.name,
-                    description = item.description,
-                    dueDateTime = item.dueDateTime,
-                    repeatValue = repeatValue,
-                    repeatUnit = repeatUnit,
-                    repeatEndDateTime = item.repeatEndDateTime,
-                    rotateMember = item.rotateMember,
-                    status = item.status,
-                )
-            }
-        }
-
-        return@withLock when (val result = api.batchTasks(batchRequests)) {
-            is Result.Failure -> {
-                logger.v(TAG, "Upload tasks failed: ${result.error}")
-                TaskUploadResult.Failure(retryable = true)
+        try {
+            logger.v(TAG, "Outbox items for upload: ${outboxItems.joinToString { it.id }}")
+            if (outboxItems.isEmpty()) {
+                return@withLock TaskUploadResult.NothingToUpload
             }
 
-            is Result.Success -> {
-                val batchResponse = result.data
-                val succeededClientRequestIds = batchResponse.successfulRequestIds
-                logger.v(TAG, "Succeeded clientRequestIds: ${succeededClientRequestIds.joinToString()}")
-                logger.v(TAG, "Delete task assignment task IDs: ${batchResponse.deleteTaskAssignmentsTaskIds.joinToString()}")
-                logger.v(TAG, "Returned tasks: ${batchResponse.tasks.joinToString { it.id }}")
+            val batchRequests = outboxItems.map { item ->
+                val clientRequestId = item.id
+                val repeatUnit = if (item.repeatUnit == RepeatUnit.NONE) null else item.repeatUnit
+                val repeatValue = if (item.repeatUnit == RepeatUnit.NONE) null else item.repeatValue?.toInt()
 
-                taskOutboxDao.delete(succeededClientRequestIds)
-
-                val failedRequests = batchResponse.failedRequests
-                val nonRetryableFailures = failedRequests.filter { !it.retryable }
-                if (nonRetryableFailures.isNotEmpty()) {
-                    logger.v(
-                        TAG,
-                        "Non-retryable failed requests: ${nonRetryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
+                if (item.type == "add") {
+                    TaskBatchDto.Add(
+                        name = item.name ?: "",
+                        description = item.description ?: "",
+                        dueDateTime = item.dueDateTime ?: Clock.System.now().toLocalDateTime(TimeZone.UTC),
+                        houseId = item.houseId ?: "",
+                        memberId = item.memberId ?: "",
+                        clientRequestId = clientRequestId,
+                        repeatValue = repeatValue,
+                        repeatUnit = repeatUnit,
+                        repeatEndDateTime = item.repeatEndDateTime,
+                        rotateMember = item.rotateMember,
+                        status = item.status ?: ActiveStatus.ACTIVE,
                     )
-                    taskOutboxDao.delete(nonRetryableFailures.map { it.clientRequestId })
-                }
-
-                val retryableFailures = failedRequests.filter { it.retryable }
-                if (retryableFailures.isNotEmpty()) {
-                    logger.v(
-                        TAG,
-                        "Retryable failed requests: ${retryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
-                    )
-                }
-
-                if (batchResponse.deleteTaskAssignmentsTaskIds.isNotEmpty()) {
-                    val deletedIds = taskAssignmentDao.getTodoForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
-                    alarmHandler.cancel(deletedIds)
-                    taskAssignmentDao.deleteForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
-                    contentDownloadRequestHandler.requestDelayedDownload()
-                }
-
-                if (batchResponse.tasks.isNotEmpty()) {
-                    val taskEntities = batchResponse.tasks.map { it.toTaskEntity() }
-                    taskDao.insert(taskEntities)
-                }
-
-                if (retryableFailures.isNotEmpty()) {
-                    TaskUploadResult.Failure(retryable = true)
                 } else {
-                    TaskUploadResult.Success(succeededClientRequestIds)
+                    TaskBatchDto.Edit(
+                        taskId = item.taskId ?: "",
+                        clientRequestId = clientRequestId,
+                        name = item.name,
+                        description = item.description,
+                        dueDateTime = item.dueDateTime,
+                        repeatValue = repeatValue,
+                        repeatUnit = repeatUnit,
+                        repeatEndDateTime = item.repeatEndDateTime,
+                        rotateMember = item.rotateMember,
+                        status = item.status,
+                    )
                 }
+            }
+
+            when (val result = api.batchTasks(batchRequests)) {
+                is Result.Failure -> {
+                    logger.v(TAG, "Upload tasks failed: ${result.error}")
+                    TaskUploadResult.Failure(retryable = true)
+                }
+
+                is Result.Success -> {
+                    val batchResponse = result.data
+                    val succeededClientRequestIds = batchResponse.successfulRequestIds
+                    logger.v(TAG, "Succeeded clientRequestIds: ${succeededClientRequestIds.joinToString()}")
+                    logger.v(TAG, "Delete task assignment task IDs: ${batchResponse.deleteTaskAssignmentsTaskIds.joinToString()}")
+                    logger.v(TAG, "Returned tasks: ${batchResponse.tasks.joinToString { it.id }}")
+
+                    val failedRequests = batchResponse.failedRequests
+                    val nonRetryableFailures = failedRequests.filter { !it.retryable }
+                    if (nonRetryableFailures.isNotEmpty()) {
+                        logger.v(
+                            TAG,
+                            "Non-retryable failed requests: ${nonRetryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
+                        )
+                    }
+
+                    val retryableFailures = failedRequests.filter { it.retryable }
+                    if (retryableFailures.isNotEmpty()) {
+                        logger.v(
+                            TAG,
+                            "Retryable failed requests: ${retryableFailures.joinToString { "${it.clientRequestId}: ${it.reason}" }}"
+                        )
+                    }
+
+                    outboxMutex.withLock {
+                        taskOutboxDao.delete(succeededClientRequestIds)
+                        if (nonRetryableFailures.isNotEmpty()) {
+                            taskOutboxDao.delete(nonRetryableFailures.map { it.clientRequestId })
+                        }
+                    }
+
+                    if (batchResponse.deleteTaskAssignmentsTaskIds.isNotEmpty()) {
+                        val deletedIds = taskAssignmentDao.getTodoForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
+                        alarmHandler.cancel(deletedIds)
+                        taskAssignmentDao.deleteForTasks(batchResponse.deleteTaskAssignmentsTaskIds)
+                        contentDownloadRequestHandler.requestDelayedDownload()
+                    }
+
+                    if (batchResponse.tasks.isNotEmpty()) {
+                        val taskEntities = batchResponse.tasks.map { it.toTaskEntity() }
+                        taskDao.insert(taskEntities)
+                    }
+
+                    if (retryableFailures.isNotEmpty()) {
+                        TaskUploadResult.Failure(retryable = true)
+                    } else {
+                        TaskUploadResult.Success(succeededClientRequestIds)
+                    }
+                }
+            }
+        } finally {
+            outboxMutex.withLock {
+                inFlightAddIds.clear()
             }
         }
     }
@@ -333,28 +350,44 @@ class DefaultTasksRepository(
         rotateMember: Boolean?,
         status: ActiveStatus?,
     ): Result<Unit> {
-        val outboxItems = taskOutboxDao.getOutboxItems()
-        val pendingAdd = outboxItems.firstOrNull { it.type == "add" && it.id == taskId }
-
-        if (pendingAdd != null) {
-            val updatedAdd = pendingAdd.copy(
-                name = name ?: pendingAdd.name,
-                description = description ?: pendingAdd.description,
-                dueDateTime = dueDateTime ?: pendingAdd.dueDateTime,
-                repeatValue = repeatValue ?: pendingAdd.repeatValue,
-                repeatUnit = repeatUnit ?: pendingAdd.repeatUnit,
-                repeatEndDateTime = repeatEndDateTime ?: pendingAdd.repeatEndDateTime,
-                rotateMember = rotateMember ?: pendingAdd.rotateMember,
-                status = status ?: pendingAdd.status,
-            )
-            logger.v(TAG, "Edit task requested for unsynced task, updating add outbox item: $updatedAdd")
-            taskOutboxDao.insert(updatedAdd)
+        val pendingAddResult = tryUpdatePendingAdd(
+            taskId = taskId,
+            name = name,
+            description = description,
+            dueDateTime = dueDateTime,
+            repeatValue = repeatValue,
+            repeatUnit = repeatUnit,
+            repeatEndDateTime = repeatEndDateTime,
+            rotateMember = rotateMember,
+            status = status,
+        )
+        if (pendingAddResult == PendingAddEditOutcome.UPDATED) {
             taskUploadRequestHandler.requestDelayedUpload()
             return Result.Success(Unit)
+        }
+        if (pendingAddResult == PendingAddEditOutcome.IN_FLIGHT) {
+            val afterUploadOutcome = uploadMutex.withLock {
+                tryUpdatePendingAdd(
+                    taskId = taskId,
+                    name = name,
+                    description = description,
+                    dueDateTime = dueDateTime,
+                    repeatValue = repeatValue,
+                    repeatUnit = repeatUnit,
+                    repeatEndDateTime = repeatEndDateTime,
+                    rotateMember = rotateMember,
+                    status = status,
+                )
+            }
+            if (afterUploadOutcome == PendingAddEditOutcome.UPDATED) {
+                taskUploadRequestHandler.requestDelayedUpload()
+                return Result.Success(Unit)
+            }
         }
 
         val existingTask = taskDao.get(taskId) ?: return Result.Failure(EditTaskError.TaskNotFound)
 
+        val outboxItems = taskOutboxDao.getOutboxItems()
         val pendingEdits = outboxItems.filter { it.type == "edit" && it.taskId == taskId }
         var mergedName = existingTask.name
         var mergedDescription = existingTask.description
@@ -434,6 +467,44 @@ class DefaultTasksRepository(
         taskOutboxDao.insert(outboxEntity)
         taskUploadRequestHandler.requestDelayedUpload()
         return Result.Success(Unit)
+    }
+
+    private suspend fun tryUpdatePendingAdd(
+        taskId: String,
+        name: String?,
+        description: String?,
+        dueDateTime: LocalDateTime?,
+        repeatValue: Long?,
+        repeatUnit: RepeatUnit?,
+        repeatEndDateTime: LocalDateTime?,
+        rotateMember: Boolean?,
+        status: ActiveStatus?,
+    ): PendingAddEditOutcome = outboxMutex.withLock {
+        val pendingAdd = taskOutboxDao.getOutboxItems()
+            .firstOrNull { it.type == "add" && it.id == taskId }
+            ?: return@withLock PendingAddEditOutcome.NOT_FOUND
+        if (pendingAdd.id in inFlightAddIds) {
+            return@withLock PendingAddEditOutcome.IN_FLIGHT
+        }
+        val updatedAdd = pendingAdd.copy(
+            name = name ?: pendingAdd.name,
+            description = description ?: pendingAdd.description,
+            dueDateTime = dueDateTime ?: pendingAdd.dueDateTime,
+            repeatValue = repeatValue ?: pendingAdd.repeatValue,
+            repeatUnit = repeatUnit ?: pendingAdd.repeatUnit,
+            repeatEndDateTime = repeatEndDateTime ?: pendingAdd.repeatEndDateTime,
+            rotateMember = rotateMember ?: pendingAdd.rotateMember,
+            status = status ?: pendingAdd.status,
+        )
+        logger.v(TAG, "Edit task requested for unsynced task, updating add outbox item: $updatedAdd")
+        taskOutboxDao.insert(updatedAdd)
+        PendingAddEditOutcome.UPDATED
+    }
+
+    private enum class PendingAddEditOutcome {
+        NOT_FOUND,
+        IN_FLIGHT,
+        UPDATED,
     }
 
     companion object {
