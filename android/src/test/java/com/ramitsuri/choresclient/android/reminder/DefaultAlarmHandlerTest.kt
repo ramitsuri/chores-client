@@ -194,15 +194,96 @@ class DefaultAlarmHandlerTest {
         assertEquals(1, fakeNotificationManager.postedNotifications.size)
     }
 
+    @Test
+    fun testOnAlarmFiredWhenOver30HoursOverdueAdvancesNextRepeatTimeToAfterNow() = runTest {
+        val now = LocalDateTime.now()
+        val dueTime = now.minus(days = 1).plus(seconds = -6 * 3600) // 30 hours ago
+        val task = createTestTaskAssignment(id = "task1", name = "Clean Kitchen")
+        fakeRepository.tasks["task1"] = task
+
+        val alarm = AssignmentAlarm(
+            assignmentId = "task1",
+            showAtTime = dueTime,
+            systemNotificationId = 100
+        )
+        defaultAlarmHandler.schedule(listOf(alarm))
+
+        defaultAlarmHandler.onAlarmFired()
+
+        // Notification posted
+        assertEquals(1, fakeNotificationManager.postedNotifications.size)
+
+        // AlarmDao updated to advance showAtTime to strictly > now while preserving original time-of-day
+        val updatedAlarm = alarmDao.get("task1")
+        assertNotNull(updatedAlarm)
+        assertTrue(updatedAlarm!!.showAtTime > now)
+        assertEquals(dueTime.plus(days = 2), updatedAlarm.showAtTime)
+
+        // AlarmScheduler rescheduled for the new advanced showAtTime
+        assertEquals(dueTime.plus(days = 2), fakeAlarmScheduler.scheduledTime)
+    }
+
+    @Test
+    fun testOnAlarmFiredWhenAssignmentMissingDeletesAlarmFromDao() = runTest {
+        val now = LocalDateTime.now()
+        val dueTime = now.plus(seconds = -3600)
+        // Assignment not in repository
+
+        val alarm = AssignmentAlarm(
+            assignmentId = "task1",
+            showAtTime = dueTime,
+            systemNotificationId = 100
+        )
+        defaultAlarmHandler.schedule(listOf(alarm))
+
+        defaultAlarmHandler.onAlarmFired()
+
+        // No notification posted
+        assertEquals(0, fakeNotificationManager.postedNotifications.size)
+
+        // AlarmDao entry deleted
+        val updatedAlarm = alarmDao.get("task1")
+        assertEquals(null, updatedAlarm)
+    }
+
+    @Test
+    fun testOnAlarmFiredWhenAssignmentNotTodoDeletesAlarmFromDao() = runTest {
+        val now = LocalDateTime.now()
+        val dueTime = now.plus(seconds = -3600)
+        val task = createTestTaskAssignment(
+            id = "task1",
+            name = "Clean Kitchen",
+            progressStatus = ProgressStatus.DONE
+        )
+        fakeRepository.tasks["task1"] = task
+
+        val alarm = AssignmentAlarm(
+            assignmentId = "task1",
+            showAtTime = dueTime,
+            systemNotificationId = 100
+        )
+        defaultAlarmHandler.schedule(listOf(alarm))
+
+        defaultAlarmHandler.onAlarmFired()
+
+        // No notification posted
+        assertEquals(0, fakeNotificationManager.postedNotifications.size)
+
+        // AlarmDao entry deleted
+        val updatedAlarm = alarmDao.get("task1")
+        assertEquals(null, updatedAlarm)
+    }
+
     @Suppress("SameParameterValue")
     private fun createTestTaskAssignment(
         id: String,
         name: String,
+        progressStatus: ProgressStatus = ProgressStatus.TODO,
     ): TaskAssignment {
         val nowInstant = Clock.System.now()
         return TaskAssignment(
             id = id,
-            progressStatus = ProgressStatus.TODO,
+            progressStatus = progressStatus,
             progressStatusDate = nowInstant,
             taskId = "t1",
             taskName = name,

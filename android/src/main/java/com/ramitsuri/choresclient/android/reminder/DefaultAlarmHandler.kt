@@ -94,17 +94,18 @@ class DefaultAlarmHandler(
         val dueAlarms = allAlarms.filter { it.showAtTime <= now }
         if (dueAlarms.isNotEmpty()) {
             logger.v(TAG, "onAlarmFired: Processing ${dueAlarms.size} due alarms")
-            processDueAlarms(dueAlarms)
+            processDueAlarms(dueAlarms, now)
         }
 
         scheduleNextAlarm()
     }
 
-    private suspend fun processDueAlarms(dueAlarms: List<AlarmEntity>) {
+    private suspend fun processDueAlarms(dueAlarms: List<AlarmEntity>, now: LocalDateTime) {
         for (alarmEntity in dueAlarms) {
             val assignment = assignmentRepo.getLocal(alarmEntity.assignmentId)
             if (assignment == null) {
                 logger.v(TAG, "Assignment ${alarmEntity.assignmentId} null. Skipping notification")
+                alarmDao.delete(listOf(alarmEntity.assignmentId))
                 continue
             }
             if (assignment.progressStatus != ProgressStatus.TODO) {
@@ -112,6 +113,7 @@ class DefaultAlarmHandler(
                     TAG,
                     "Assignment ${alarmEntity.assignmentId} not TODO (${assignment.progressStatus}). Skipping notification"
                 )
+                alarmDao.delete(listOf(alarmEntity.assignmentId))
                 continue
             }
 
@@ -144,7 +146,10 @@ class DefaultAlarmHandler(
 
             // Advance showAtTime by 1 day in AlarmDao so that if the task remains TODO,
             // the next reminder fires 24 hours later automatically
-            val nextRepeatTime = alarmEntity.showAtTime.plus(days = 1)
+            var nextRepeatTime = alarmEntity.showAtTime.plus(days = 1)
+            while (nextRepeatTime <= now) {
+                nextRepeatTime = nextRepeatTime.plus(days = 1)
+            }
             alarmDao.insert(
                 listOf(
                     AlarmEntity(
