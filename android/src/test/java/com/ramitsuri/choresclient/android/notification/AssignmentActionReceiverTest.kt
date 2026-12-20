@@ -2,6 +2,7 @@ package com.ramitsuri.choresclient.android.notification
 
 import android.content.Intent
 import com.ramitsuri.choresclient.android.utils.NotificationAction
+import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.model.entities.TaskAssignment
 import com.ramitsuri.choresclient.model.enums.SnoozeType
 import com.ramitsuri.choresclient.model.view.TaskAssignmentDetails
@@ -166,7 +167,7 @@ private class TestTaskAssignmentsRepository : TaskAssignmentsRepository {
     var shouldThrow = false
 
     override suspend fun refresh(forceRemindPastDue: Boolean, forceRemindFuture: Boolean) {}
-    override suspend fun fetchAndSaveCompleted() {}
+    override suspend fun fetchAndSaveCompleted(): Result<Unit> = Result.Success(Unit)
     override suspend fun deleteOldCompleted(now: Instant) {}
     override fun getLocalFlow(loggedInMemberId: String): Flow<List<TaskAssignmentDetails>> = flowOf(emptyList())
     override fun getCompletedLocalFlow(loggedInMemberId: String): Flow<List<TaskAssignmentDetails>> = flowOf(emptyList())

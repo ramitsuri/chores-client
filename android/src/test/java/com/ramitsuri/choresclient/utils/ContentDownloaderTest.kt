@@ -25,6 +25,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import com.ramitsuri.choresclient.model.error.Error
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -33,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDateTime
 import kotlinx.serialization.json.Json
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -217,14 +220,56 @@ class ContentDownloaderTest {
         assertFalse(fakeTaskAssignmentsRepository.deleteOldCompletedCalled)
     }
 
+    @Test
+    fun testDownloadWhenFetchTasksFailsLastSyncTimeNotSet() = runTest {
+        val now = Clock.System.now()
+        val initialLastSync = now.minus(10.days)
+        prefManager.setLastSyncTime(initialLastSync)
+
+        fakeTasksRepository.fetchTasksResult = Result.Failure(Error.Unknown(null))
+
+        val downloader = ContentDownloader(
+            taskAssignmentsRepository = fakeTaskAssignmentsRepository,
+            tasksRepository = fakeTasksRepository,
+            syncRepository = syncRepository,
+            prefManager = prefManager,
+            isDebug = false
+        )
+
+        val result = downloader.download(now)
+
+        assertFalse(result)
+        assertEquals(initialLastSync.toEpochMilliseconds(), prefManager.getLastSyncTime().toEpochMilliseconds())
+    }
+
+    @Test(expected = CancellationException::class)
+    fun testDownloadRethrowsCancellationException() = runTest {
+        val now = Clock.System.now()
+        fakeTaskAssignmentsRepository.shouldThrowCancellation = true
+
+        val downloader = ContentDownloader(
+            taskAssignmentsRepository = fakeTaskAssignmentsRepository,
+            tasksRepository = fakeTasksRepository,
+            syncRepository = syncRepository,
+            prefManager = prefManager,
+            isDebug = false
+        )
+
+        downloader.download(now)
+    }
+
     private class FakeTaskAssignmentsRepo : TaskAssignmentsRepository {
         var refreshCalled = false
         var fetchAndSaveCompletedCalled = false
         var deleteOldCompletedCalled = false
         var shouldThrowException = false
+        var shouldThrowCancellation = false
 
         override suspend fun refresh(forceRemindPastDue: Boolean, forceRemindFuture: Boolean) {
             refreshCalled = true
+            if (shouldThrowCancellation) {
+                throw CancellationException("Cancelled")
+            }
             if (shouldThrowException) {
                 throw RuntimeException("Network error")
             }
@@ -244,8 +289,9 @@ class ContentDownloaderTest {
 
         override suspend fun onSnoozeRequested(assignmentId: String, snoozeType: SnoozeType) {}
 
-        override suspend fun fetchAndSaveCompleted() {
+        override suspend fun fetchAndSaveCompleted(): Result<Unit> {
             fetchAndSaveCompletedCalled = true
+            return Result.Success(Unit)
         }
 
         override suspend fun deleteOldCompleted(now: Instant) {
@@ -260,6 +306,7 @@ class ContentDownloaderTest {
     private class FakeTasksRepo : TasksRepository {
         var fetchTasksCalled = false
         var uploadLocalCalled = false
+        var fetchTasksResult: Result<Unit> = Result.Success(Unit)
 
         override suspend fun uploadLocal(): List<String> {
             uploadLocalCalled = true
@@ -268,7 +315,7 @@ class ContentDownloaderTest {
 
         override suspend fun fetchTasks(): Result<Unit> {
             fetchTasksCalled = true
-            return Result.Success(Unit)
+            return fetchTasksResult
         }
 
         override fun getTasksFlow(): Flow<List<TaskDetails>> = flowOf(emptyList())

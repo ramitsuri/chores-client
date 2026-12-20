@@ -22,7 +22,7 @@ class PushMessageProcessor(
     private fun performAction(action: PushMessageAction) {
         when (action) {
             PushMessageAction.REFRESH_TASK_ASSIGNMENTS -> {
-                contentDownloadRequestHandler.requestImmediateDownload()
+                contentDownloadRequestHandler.requestImmediateDownload(forceDownload = true)
             }
         }
     }

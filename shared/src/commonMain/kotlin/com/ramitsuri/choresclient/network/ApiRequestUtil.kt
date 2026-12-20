@@ -8,6 +8,7 @@ import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpStatusCode
 import io.ktor.utils.io.errors.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -17,39 +18,35 @@ suspend inline fun <reified T> apiRequest(
     crossinline call: suspend () -> HttpResponse
 ): Result<T> {
     return withContext(ioDispatcher) {
-        var exception: Throwable? = null
-        val response: HttpResponse? = try {
-            call()
+        try {
+            val response = call()
+            when {
+                response.status == HttpStatusCode.OK -> {
+                    val data: T = response.body()
+                    Result.Success(data)
+                }
+
+                response.status == HttpStatusCode.Created && T::class == Unit::class -> {
+                    val data: T = response.body()
+                    Result.Success(data)
+                }
+
+                else -> {
+                    Result.Failure(Error.Unknown(null))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ServerResponseException) {
+            Result.Failure(Error.Server(throwable = e))
+        } catch (e: IOException) {
+            Result.Failure(Error.NoInternet(e))
+        } catch (e: ClientRequestException) {
+            Result.Failure(Error.Unknown(e))
+        } catch (e: SerializationException) {
+            Result.Failure(Error.Unknown(e))
         } catch (e: Exception) {
-            exception = e
-            null
-        }
-        return@withContext when {
-            response?.status == HttpStatusCode.OK -> {
-                val data: T = response.body()
-                Result.Success(data)
-            }
-
-            response?.status == HttpStatusCode.Created && T::class == Unit::class -> {
-                Result.Success(response.body())
-            }
-
-            exception is ServerResponseException -> {
-                Result.Failure(Error.Server(throwable = exception))
-            }
-
-            exception is IOException -> {
-                Result.Failure(Error.NoInternet(exception))
-            }
-
-            exception is ClientRequestException ||
-                    exception is SerializationException -> {
-                Result.Failure(Error.Unknown(exception))
-            }
-
-            else -> {
-                Result.Failure(Error.Unknown(exception))
-            }
+            Result.Failure(Error.Unknown(e))
         }
     }
 }

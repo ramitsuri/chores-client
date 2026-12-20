@@ -3,6 +3,7 @@ package com.ramitsuri.choresclient.network
 import co.touchlab.kermit.StaticConfig
 import co.touchlab.kermit.platformLogWriter
 import com.ramitsuri.choresclient.data.settings.PrefManager
+import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.network.api.LoginApi
 import com.ramitsuri.choresclient.network.api.PushMessageTokenApi
 import com.ramitsuri.choresclient.network.api.SyncApi
@@ -44,6 +45,7 @@ class NetworkProvider(
         "Ktor"
     )
     private val client = HttpClient(clientEngine) {
+        expectSuccess = true
 
         val tokenClient = HttpClient {
             install(ContentNegotiation) {
@@ -52,6 +54,12 @@ class NetworkProvider(
                     isLenient = true
                     ignoreUnknownKeys = true
                 })
+            }
+            install(HttpTimeout) {
+                val timeout = Base.API_TIME_OUT.toLong()
+                connectTimeoutMillis = timeout
+                requestTimeoutMillis = timeout
+                socketTimeoutMillis = timeout
             }
             defaultRequest {
                 contentType(ContentType.Application.Json)
@@ -75,20 +83,32 @@ class NetworkProvider(
         install(Auth) {
             bearer {
                 loadTokens {
-                    BearerTokens(
-                        accessToken = prefManager.getToken() ?: "",
-                        refreshToken = ""
-                    )
+                    val token = prefManager.getToken()
+                    if (token.isNullOrEmpty()) {
+                        null
+                    } else {
+                        BearerTokens(
+                            accessToken = token,
+                            refreshToken = ""
+                        )
+                    }
                 }
                 refreshTokens {
                     log.d("Token expired, refreshing")
                     val api = provideLoginApi(tokenClient)
                     val repo = provideLoginRepository(api, prefManager)
-                    repo.login(prefManager.getLoggedInMemberId() ?: "", prefManager.getKey() ?: "")
-                    BearerTokens(
-                        accessToken = prefManager.getToken() ?: "",
-                        refreshToken = ""
+                    val loginResult = repo.login(
+                        prefManager.getLoggedInMemberId() ?: "",
+                        prefManager.getKey() ?: ""
                     )
+                    if (loginResult is Result.Failure) {
+                        null
+                    } else {
+                        BearerTokens(
+                            accessToken = prefManager.getToken() ?: "",
+                            refreshToken = ""
+                        )
+                    }
                 }
             }
         }

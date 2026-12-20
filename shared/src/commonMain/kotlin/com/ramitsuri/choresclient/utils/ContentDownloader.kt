@@ -1,9 +1,11 @@
 package com.ramitsuri.choresclient.utils
 
 import com.ramitsuri.choresclient.data.settings.PrefManager
+import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.repositories.SyncRepository
 import com.ramitsuri.choresclient.repositories.TaskAssignmentsRepository
 import com.ramitsuri.choresclient.repositories.TasksRepository
+import kotlinx.coroutines.CancellationException
 import kotlin.time.Instant
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -25,15 +27,21 @@ class ContentDownloader(
         forceDownload: Boolean = false,
         forceRemindPastDue: Boolean = false,
         forceRemindFuture: Boolean = false,
-    ) {
+    ): Boolean {
         try {
+            var allSucceeded = true
+
             val shouldDownloadSyncStuff = isDebug
                 .or(forceDownload)
                 .or(lastSyncThresholdReached(now))
             if (shouldDownloadSyncStuff) {
-                syncRepository.refresh()
-                tasksRepository.fetchTasks()
-                prefManager.setLastSyncTime()
+                val syncResult = syncRepository.refresh()
+                val tasksResult = tasksRepository.fetchTasks()
+                if (syncResult is Result.Success && tasksResult is Result.Success) {
+                    prefManager.setLastSyncTime()
+                } else {
+                    allSucceeded = false
+                }
             }
 
             val shouldFetchCompleted = isDebug
@@ -41,16 +49,25 @@ class ContentDownloader(
                 .or(lastCompletedFetchThresholdReached(now))
             if (shouldFetchCompleted) {
                 taskAssignmentsRepository.deleteOldCompleted(now)
-                taskAssignmentsRepository.fetchAndSaveCompleted()
-                prefManager.setLastCompletedFetchTime()
+                val completedResult = taskAssignmentsRepository.fetchAndSaveCompleted()
+                if (completedResult is Result.Success) {
+                    prefManager.setLastCompletedFetchTime()
+                } else {
+                    allSucceeded = false
+                }
             }
 
             taskAssignmentsRepository.refresh(
                 forceRemindPastDue = forceRemindPastDue,
                 forceRemindFuture = forceRemindFuture,
             )
+
+            return allSucceeded
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.v(TAG, e.message ?: e.toString())
+            return false
         }
     }
 

@@ -6,6 +6,7 @@ import com.ramitsuri.choresclient.data.db.Database
 import com.ramitsuri.choresclient.data.db.dao.AlarmDao
 import com.ramitsuri.choresclient.data.settings.PrefManager
 import com.ramitsuri.choresclient.db.ChoresDatabase
+import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.model.entities.AssignmentAlarm
 import com.ramitsuri.choresclient.model.entities.RepeatInfo
 import com.ramitsuri.choresclient.model.entities.TaskAssignment
@@ -250,7 +251,7 @@ class FakeTaskAssignmentsRepository : TaskAssignmentsRepository {
     val tasks = mutableMapOf<String, TaskAssignment>()
 
     override suspend fun refresh(forceRemindPastDue: Boolean, forceRemindFuture: Boolean) {}
-    override suspend fun fetchAndSaveCompleted() {}
+    override suspend fun fetchAndSaveCompleted(): Result<Unit> = Result.Success(Unit)
     override suspend fun deleteOldCompleted(now: Instant) {}
     override fun getLocalFlow(loggedInMemberId: String): Flow<List<TaskAssignmentDetails>> =
         flowOf(emptyList())

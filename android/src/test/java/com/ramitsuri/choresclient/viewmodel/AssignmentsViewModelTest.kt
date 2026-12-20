@@ -213,7 +213,7 @@ class AssignmentsViewModelTest {
         val markedWontDoIds = mutableListOf<Pair<String, Instant>>()
 
         override suspend fun refresh(forceRemindPastDue: Boolean, forceRemindFuture: Boolean) {}
-        override suspend fun fetchAndSaveCompleted() {}
+        override suspend fun fetchAndSaveCompleted(): Result<Unit> = Result.Success(Unit)
         override suspend fun deleteOldCompleted(now: Instant) {}
         override fun getLocalFlow(loggedInMemberId: String): Flow<List<TaskAssignmentDetails>> = flowOf(emptyList())
         override fun getCompletedLocalFlow(loggedInMemberId: String): Flow<List<TaskAssignmentDetails>> = flowOf(emptyList())

@@ -162,27 +162,34 @@ class DefaultTaskAssignmentsRepository(
         alarmHandler.reschedule(assignmentId, showAtTime)
     }
 
-    override suspend fun fetchAndSaveCompleted() {
+    override suspend fun fetchAndSaveCompleted(): Result<Unit> {
         val result = api.getTaskAssignments(
             progressStatus = listOf(ProgressStatus.DONE, ProgressStatus.WONT_DO),
             dueDateWithinDays = COMPLETED_WITHIN_DAYS_COUNT,
         )
 
-        if (result is Result.Success) {
-            result.data
-                .map {
-                    it.task.toTaskEntity()
-                }.also { tasks ->
-                    taskDao.insert(tasks)
-                }
+        return when (result) {
+            is Result.Success -> {
+                result.data
+                    .map {
+                        it.task.toTaskEntity()
+                    }.also { tasks ->
+                        taskDao.insert(tasks)
+                    }
 
-            val taskAssignmentEntities = result.data
-                .map {
-                    it.toTaskAssignmentEntity(shouldUpload = false)
-                }
-            taskAssignmentDao.insert(taskAssignmentEntities)
+                val taskAssignmentEntities = result.data
+                    .map {
+                        it.toTaskAssignmentEntity(shouldUpload = false)
+                    }
+                taskAssignmentDao.insert(taskAssignmentEntities)
 
-            logger.v(TAG, "Fetched completed: ${result.data.joinToString { it.id }}")
+                logger.v(TAG, "Fetched completed: ${result.data.joinToString { it.id }}")
+                Result.Success(Unit)
+            }
+
+            is Result.Failure -> {
+                Result.Failure(result.error)
+            }
         }
     }
 
@@ -279,7 +286,7 @@ class DefaultTaskAssignmentsRepository(
 interface TaskAssignmentsRepository {
     suspend fun refresh(forceRemindPastDue: Boolean = false, forceRemindFuture: Boolean = false)
 
-    suspend fun fetchAndSaveCompleted()
+    suspend fun fetchAndSaveCompleted(): Result<Unit>
 
     suspend fun deleteOldCompleted(now: Instant = Clock.System.now())
 
