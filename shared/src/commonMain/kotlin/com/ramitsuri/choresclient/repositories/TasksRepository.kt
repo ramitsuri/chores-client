@@ -260,8 +260,43 @@ class DefaultTasksRepository(
     }
 
     override suspend fun getTask(id: String): Task? {
-        val taskEntity = taskDao.get(id) ?: return null
-        return Task(taskEntity)
+        val outboxItems = taskOutboxDao.getOutboxItems()
+        val taskEntity = taskDao.get(id)
+        val baseTask = if (taskEntity != null) {
+            Task(taskEntity)
+        } else {
+            val addOutbox = outboxItems.firstOrNull { it.type == "add" && it.id == id } ?: return null
+            Task(
+                id = addOutbox.id,
+                name = addOutbox.name ?: "",
+                description = addOutbox.description ?: "",
+                dueDateTime = addOutbox.dueDateTime ?: Clock.System.now().toLocalDateTime(TimeZone.UTC),
+                repeatValue = addOutbox.repeatValue?.toInt() ?: 0,
+                repeatUnit = addOutbox.repeatUnit ?: RepeatUnit.NONE,
+                repeatEndDateTime = addOutbox.repeatEndDateTime,
+                houseId = addOutbox.houseId ?: "",
+                memberId = addOutbox.memberId ?: "",
+                rotateMember = addOutbox.rotateMember ?: false,
+                createdDate = addOutbox.createdDate,
+                status = addOutbox.status ?: ActiveStatus.ACTIVE
+            )
+        }
+
+        val pendingEdits = outboxItems.filter { it.type == "edit" && it.taskId == id }
+        var currentTask = baseTask
+        for (edit in pendingEdits) {
+            currentTask = currentTask.copy(
+                name = edit.name ?: currentTask.name,
+                description = edit.description ?: currentTask.description,
+                dueDateTime = edit.dueDateTime ?: currentTask.dueDateTime,
+                repeatValue = edit.repeatValue?.toInt() ?: currentTask.repeatValue,
+                repeatUnit = edit.repeatUnit ?: currentTask.repeatUnit,
+                repeatEndDateTime = edit.repeatEndDateTime ?: currentTask.repeatEndDateTime,
+                rotateMember = edit.rotateMember ?: currentTask.rotateMember,
+                status = edit.status ?: currentTask.status
+            )
+        }
+        return currentTask
     }
 
     @OptIn(ExperimentalUuidApi::class)
@@ -276,24 +311,65 @@ class DefaultTasksRepository(
         rotateMember: Boolean?,
         status: ActiveStatus?,
     ): Result<Unit> {
-        val existingTask = taskDao.get(taskId) ?: return Result.Failure(EditTaskError.TaskNotFound)
-        val outboxId = Uuid.random().toString()
+        val outboxItems = taskOutboxDao.getOutboxItems()
+        val pendingAdd = outboxItems.firstOrNull { it.type == "add" && it.id == taskId }
 
+        if (pendingAdd != null) {
+            val updatedAdd = pendingAdd.copy(
+                name = name ?: pendingAdd.name,
+                description = description ?: pendingAdd.description,
+                dueDateTime = dueDateTime ?: pendingAdd.dueDateTime,
+                repeatValue = repeatValue ?: pendingAdd.repeatValue,
+                repeatUnit = repeatUnit ?: pendingAdd.repeatUnit,
+                repeatEndDateTime = repeatEndDateTime ?: pendingAdd.repeatEndDateTime,
+                rotateMember = rotateMember ?: pendingAdd.rotateMember,
+                status = status ?: pendingAdd.status,
+            )
+            logger.v(TAG, "Edit task requested for unsynced task, updating add outbox item: $updatedAdd")
+            taskOutboxDao.insert(updatedAdd)
+            taskUploadRequestHandler.requestDelayedUpload()
+            return Result.Success(Unit)
+        }
+
+        val existingTask = taskDao.get(taskId) ?: return Result.Failure(EditTaskError.TaskNotFound)
+
+        val pendingEdits = outboxItems.filter { it.type == "edit" && it.taskId == taskId }
+        var mergedName = existingTask.name
+        var mergedDescription = existingTask.description
+        var mergedDueDateTime = existingTask.dueDateTime
+        var mergedRepeatValue = existingTask.repeatValue
+        var mergedRepeatUnit = existingTask.repeatUnit
+        var mergedRepeatEndDateTime = existingTask.repeatEndDateTime
+        var mergedRotateMember = existingTask.rotateMember
+        var mergedStatus = existingTask.status
+
+        for (edit in pendingEdits) {
+            mergedName = edit.name ?: mergedName
+            mergedDescription = edit.description ?: mergedDescription
+            mergedDueDateTime = edit.dueDateTime ?: mergedDueDateTime
+            mergedRepeatValue = edit.repeatValue ?: mergedRepeatValue
+            mergedRepeatUnit = edit.repeatUnit ?: mergedRepeatUnit
+            mergedRepeatEndDateTime = edit.repeatEndDateTime ?: mergedRepeatEndDateTime
+            mergedRotateMember = edit.rotateMember ?: mergedRotateMember
+            mergedStatus = edit.status ?: mergedStatus
+        }
+
+        val outboxId = Uuid.random().toString()
         val outboxEntity = TaskOutboxEntity(
             id = outboxId,
             type = "edit",
             taskId = taskId,
-            name = name ?: existingTask.name,
-            description = description ?: existingTask.description,
-            dueDateTime = dueDateTime ?: existingTask.dueDateTime,
-            repeatValue = repeatValue ?: existingTask.repeatValue,
-            repeatUnit = repeatUnit ?: existingTask.repeatUnit,
-            repeatEndDateTime = repeatEndDateTime ?: existingTask.repeatEndDateTime,
+            name = name ?: mergedName,
+            description = description ?: mergedDescription,
+            dueDateTime = dueDateTime ?: mergedDueDateTime,
+            repeatValue = repeatValue ?: mergedRepeatValue,
+            repeatUnit = repeatUnit ?: mergedRepeatUnit,
+            repeatEndDateTime = repeatEndDateTime ?: mergedRepeatEndDateTime,
             houseId = existingTask.houseId,
             memberId = existingTask.memberId,
-            rotateMember = rotateMember ?: existingTask.rotateMember,
+            rotateMember = rotateMember ?: mergedRotateMember,
             createdDate = Clock.System.now(),
-            status = status ?: existingTask.status
+            status = status ?: mergedStatus
         )
 
         logger.v(TAG, "Edit task requested: $outboxEntity")

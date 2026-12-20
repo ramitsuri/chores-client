@@ -604,6 +604,152 @@ class TasksRepositoryTest {
         assertEquals(1, database.taskOutboxDao.getOutboxItems().size)
     }
 
+    @Test
+    fun testAddTaskFollowedByGetTaskReturnsUnsyncedTask() = runTest {
+        val repository = createRepository()
+        val addResult = repository.addTask(
+            name = "New Unsynced Task",
+            description = "Task Description",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false
+        )
+        assertTrue(addResult is Result.Success)
+
+        val outboxItems = database.taskOutboxDao.getOutboxItems()
+        assertEquals(1, outboxItems.size)
+        val newId = outboxItems.first().id
+
+        val task = repository.getTask(newId)
+        assertNotNull(task)
+        assertEquals(newId, task?.id)
+        assertEquals("New Unsynced Task", task?.name)
+        assertEquals("Task Description", task?.description)
+    }
+
+    @Test
+    fun testAddTaskFollowedByEditTaskUpdatesAddOutboxRow() = runTest {
+        val repository = createRepository()
+        repository.addTask(
+            name = "Original Name",
+            description = "Original Description",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false
+        )
+
+        val outboxItemsBefore = database.taskOutboxDao.getOutboxItems()
+        assertEquals(1, outboxItemsBefore.size)
+        val newId = outboxItemsBefore.first().id
+
+        val editResult = repository.editTask(
+            taskId = newId,
+            name = "B",
+            description = null,
+            dueDateTime = null,
+            repeatValue = null,
+            repeatUnit = null,
+            repeatEndDateTime = null,
+            rotateMember = null,
+            status = null
+        )
+        assertTrue(editResult is Result.Success)
+
+        val outboxItemsAfter = database.taskOutboxDao.getOutboxItems()
+        assertEquals(1, outboxItemsAfter.size)
+        val outboxRow = outboxItemsAfter.first()
+        assertEquals(newId, outboxRow.id)
+        assertEquals("add", outboxRow.type)
+        assertEquals("B", outboxRow.name)
+        assertEquals("Original Description", outboxRow.description)
+    }
+
+    @Test
+    fun testSyncedTaskEditedTwicePreservesBothEdits() = runTest {
+        val existingTask = TaskEntity(
+            id = "task1",
+            name = "Original Name",
+            description = "Original Description",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            createdDate = Clock.System.now(),
+            status = ActiveStatus.ACTIVE
+        )
+        database.taskDao.insert(listOf(existingTask))
+
+        val repository = createRepository()
+
+        // 1st edit: change name to "B"
+        repository.editTask(
+            taskId = "task1",
+            name = "B",
+            description = null,
+            dueDateTime = null,
+            repeatValue = null,
+            repeatUnit = null,
+            repeatEndDateTime = null,
+            rotateMember = null,
+            status = null
+        )
+
+        // 2nd edit: change description to "D2"
+        repository.editTask(
+            taskId = "task1",
+            name = null,
+            description = "D2",
+            dueDateTime = null,
+            repeatValue = null,
+            repeatUnit = null,
+            repeatEndDateTime = null,
+            rotateMember = null,
+            status = null
+        )
+
+        val outboxItems = database.taskOutboxDao.getOutboxItems()
+        assertEquals(2, outboxItems.size)
+
+        val secondEdit = outboxItems[1]
+        assertEquals("B", secondEdit.name)
+        assertEquals("D2", secondEdit.description)
+
+        val taskFromGet = repository.getTask("task1")
+        assertNotNull(taskFromGet)
+        assertEquals("B", taskFromGet?.name)
+        assertEquals("D2", taskFromGet?.description)
+    }
+
+    private fun createRepository(mockEngine: MockEngine = MockEngine { respond("", HttpStatusCode.OK) }): DefaultTasksRepository {
+        val client = HttpClient(mockEngine) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+        return DefaultTasksRepository(
+            api = api,
+            taskDao = database.taskDao,
+            taskOutboxDao = database.taskOutboxDao,
+            taskAssignmentDao = database.taskAssignmentDao,
+            memberDao = database.memberDao,
+            houseDao = database.houseDao,
+            memberHouseAssociationDao = database.memberHouseAssociationDao,
+            taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
+        )
+    }
+
     private class FakeTaskUploadRequestHandler : TaskUploadRequestHandler {
         var immediateUploadRequested = false
         var delayedUploadRequested = false
