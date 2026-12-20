@@ -15,6 +15,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.ramitsuri.choresclient.android.R
 import com.ramitsuri.choresclient.android.utils.NotificationId
+import com.ramitsuri.choresclient.repositories.TaskUploadResult
 import com.ramitsuri.choresclient.repositories.TasksRepository
 import com.ramitsuri.choresclient.utils.LogHelper
 import com.ramitsuri.choresclient.utils.SyncStatus
@@ -35,19 +36,30 @@ class TaskUploadWorker(
 
     override suspend fun doWork(): Result {
         logger.v(TAG, "Doing upload work")
+        if (!isRunning.compareAndSet(false, true)) {
+            logger.v(TAG, "Upload already running")
+            return Result.retry()
+        }
         try {
-            if (!isRunning.compareAndSet(false, true)) {
-                logger.v(TAG, "Upload already running")
-                return Result.retry()
-            }
             setProgress(workDataOf(RUNNING_STATUS to true))
-            tasksRepository.uploadLocal()
+            val uploadResult = tasksRepository.uploadLocalWithResult()
             logger.v(TAG, "Upload run complete")
+            return when (uploadResult) {
+                is TaskUploadResult.Failure -> {
+                    if (uploadResult.retryable) {
+                        Result.retry()
+                    } else {
+                        Result.success()
+                    }
+                }
+                TaskUploadResult.NothingToUpload, is TaskUploadResult.Success -> {
+                    Result.success()
+                }
+            }
         } finally {
             isRunning.set(false)
             setProgress(workDataOf(RUNNING_STATUS to false))
         }
-        return Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
@@ -116,11 +128,17 @@ class TaskUploadWorker(
 
             val workRequest = builder.build()
 
+            val policy = if (expedite) {
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            } else {
+                ExistingWorkPolicy.KEEP
+            }
+
             WorkManager
                 .getInstance(context)
                 .enqueueUniqueWork(
                     WORK_NAME_UPLOAD,
-                    ExistingWorkPolicy.REPLACE,
+                    policy,
                     workRequest
                 )
 
@@ -133,7 +151,7 @@ class TaskUploadWorker(
         private fun getConstraints(): Constraints {
             return Constraints.Builder()
                 .setRequiresCharging(false)
-                //.setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
         }
     }

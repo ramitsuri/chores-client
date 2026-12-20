@@ -3,6 +3,7 @@ package com.ramitsuri.choresclient.repositories
 import com.ramitsuri.choresclient.data.db.dao.HouseDao
 import com.ramitsuri.choresclient.data.db.dao.MemberDao
 import com.ramitsuri.choresclient.data.db.dao.MemberHouseAssociationDao
+import com.ramitsuri.choresclient.data.db.dao.TaskAssignmentDao
 import com.ramitsuri.choresclient.data.db.dao.TaskDao
 import com.ramitsuri.choresclient.data.db.dao.TaskOutboxDao
 import com.ramitsuri.choresclient.db.TaskEntity
@@ -23,6 +24,8 @@ import com.ramitsuri.choresclient.utils.TaskUploadRequestHandler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -30,8 +33,13 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
-import com.ramitsuri.choresclient.data.db.dao.TaskAssignmentDao
 import kotlin.uuid.Uuid
+
+sealed interface TaskUploadResult {
+    data object NothingToUpload : TaskUploadResult
+    data class Success(val ids: List<String>) : TaskUploadResult
+    data class Failure(val retryable: Boolean) : TaskUploadResult
+}
 
 class DefaultTasksRepository(
     private val api: TasksApi,
@@ -47,12 +55,13 @@ class DefaultTasksRepository(
 ) : TasksRepository, KoinComponent {
 
     private val logger: LogHelper by inject()
+    private val uploadMutex = Mutex()
 
-    override suspend fun uploadLocal(): List<String> {
+    override suspend fun uploadLocalWithResult(): TaskUploadResult = uploadMutex.withLock {
         val outboxItems = taskOutboxDao.getOutboxItems()
         logger.v(TAG, "Outbox items for upload: ${outboxItems.joinToString { it.id }}")
         if (outboxItems.isEmpty()) {
-            return listOf()
+            return@withLock TaskUploadResult.NothingToUpload
         }
 
         val batchRequests = outboxItems.map { item ->
@@ -90,10 +99,10 @@ class DefaultTasksRepository(
             }
         }
 
-        return when (val result = api.batchTasks(batchRequests)) {
+        return@withLock when (val result = api.batchTasks(batchRequests)) {
             is Result.Failure -> {
                 logger.v(TAG, "Upload tasks failed: ${result.error}")
-                listOf()
+                TaskUploadResult.Failure(retryable = true)
             }
 
             is Result.Success -> {
@@ -117,8 +126,15 @@ class DefaultTasksRepository(
                     taskDao.insert(taskEntities)
                 }
 
-                succeededClientRequestIds
+                TaskUploadResult.Success(succeededClientRequestIds)
             }
+        }
+    }
+
+    override suspend fun uploadLocal(): List<String> {
+        return when (val result = uploadLocalWithResult()) {
+            is TaskUploadResult.Success -> result.ids
+            else -> emptyList()
         }
     }
 
@@ -332,6 +348,8 @@ interface TasksRepository {
     suspend fun fetchTasks(): Result<Unit>
 
     suspend fun uploadLocal(): List<String>
+
+    suspend fun uploadLocalWithResult(): TaskUploadResult
 
     fun getTasksFlow(): Flow<List<TaskDetails>>
 

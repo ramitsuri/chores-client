@@ -16,6 +16,7 @@ import com.ramitsuri.choresclient.model.view.TaskDetails
 import com.ramitsuri.choresclient.network.api.SyncApi
 import com.ramitsuri.choresclient.repositories.SyncRepository
 import com.ramitsuri.choresclient.repositories.TaskAssignmentsRepository
+import com.ramitsuri.choresclient.repositories.TaskUploadResult
 import com.ramitsuri.choresclient.repositories.TasksRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -258,6 +259,44 @@ class ContentDownloaderTest {
         downloader.download(now)
     }
 
+    @Test
+    fun testDownloadCallsUploadLocalWithResultBeforeFetchTasks() = runTest {
+        val now = Clock.System.now()
+        prefManager.setLastSyncTime(now.minus(7.days).minus(1.hours))
+
+        val downloader = ContentDownloader(
+            taskAssignmentsRepository = fakeTaskAssignmentsRepository,
+            tasksRepository = fakeTasksRepository,
+            syncRepository = syncRepository,
+            prefManager = prefManager,
+            isDebug = false
+        )
+
+        downloader.download(now)
+
+        assertTrue(fakeTasksRepository.uploadLocalWithResultCalled)
+        assertTrue(fakeTasksRepository.fetchTasksCalled)
+        assertEquals(listOf("uploadLocalWithResult", "fetchTasks"), fakeTasksRepository.callOrder)
+    }
+
+    @Test
+    fun testDownloadReturnsFalseWhenUploadLocalWithResultFails() = runTest {
+        val now = Clock.System.now()
+        fakeTasksRepository.uploadLocalWithResultResult = TaskUploadResult.Failure(retryable = true)
+
+        val downloader = ContentDownloader(
+            taskAssignmentsRepository = fakeTaskAssignmentsRepository,
+            tasksRepository = fakeTasksRepository,
+            syncRepository = syncRepository,
+            prefManager = prefManager,
+            isDebug = false
+        )
+
+        val result = downloader.download(now)
+
+        assertFalse(result)
+    }
+
     private class FakeTaskAssignmentsRepo : TaskAssignmentsRepository {
         var refreshCalled = false
         var fetchAndSaveCompletedCalled = false
@@ -306,7 +345,16 @@ class ContentDownloaderTest {
     private class FakeTasksRepo : TasksRepository {
         var fetchTasksCalled = false
         var uploadLocalCalled = false
+        var uploadLocalWithResultCalled = false
         var fetchTasksResult: Result<Unit> = Result.Success(Unit)
+        var uploadLocalWithResultResult: TaskUploadResult = TaskUploadResult.NothingToUpload
+        val callOrder = mutableListOf<String>()
+
+        override suspend fun uploadLocalWithResult(): TaskUploadResult {
+            uploadLocalWithResultCalled = true
+            callOrder.add("uploadLocalWithResult")
+            return uploadLocalWithResultResult
+        }
 
         override suspend fun uploadLocal(): List<String> {
             uploadLocalCalled = true
@@ -315,6 +363,7 @@ class ContentDownloaderTest {
 
         override suspend fun fetchTasks(): Result<Unit> {
             fetchTasksCalled = true
+            callOrder.add("fetchTasks")
             return fetchTasksResult
         }
 

@@ -4,6 +4,7 @@ import com.ramitsuri.choresclient.data.settings.PrefManager
 import com.ramitsuri.choresclient.model.Result
 import com.ramitsuri.choresclient.repositories.SyncRepository
 import com.ramitsuri.choresclient.repositories.TaskAssignmentsRepository
+import com.ramitsuri.choresclient.repositories.TaskUploadResult
 import com.ramitsuri.choresclient.repositories.TasksRepository
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Instant
@@ -30,6 +31,11 @@ class ContentDownloader(
     ): Boolean {
         try {
             var allSucceeded = true
+
+            val uploadResult = tasksRepository.uploadLocalWithResult()
+            if (uploadResult is TaskUploadResult.Failure) {
+                allSucceeded = false
+            }
 
             val shouldDownloadSyncStuff = isDebug
                 .or(forceDownload)

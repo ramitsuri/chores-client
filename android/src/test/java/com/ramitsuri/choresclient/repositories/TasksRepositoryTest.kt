@@ -494,6 +494,115 @@ class TasksRepositoryTest {
         assertTrue(fakeContentDownloadRequestHandler.delayedDownloadRequested)
     }
 
+    @Test
+    fun testUploadLocalWithResultReturnsNothingToUploadWhenOutboxEmpty() = runTest {
+        val mockEngine = MockEngine { respond("""{"successfulRequestIds":[],"deleteTaskAssignmentsTaskIds":[]}""", HttpStatusCode.OK) }
+        val client = HttpClient(mockEngine)
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+
+        val repository = DefaultTasksRepository(
+            api = api,
+            taskDao = database.taskDao,
+            taskOutboxDao = database.taskOutboxDao,
+            taskAssignmentDao = database.taskAssignmentDao,
+            memberDao = database.memberDao,
+            houseDao = database.houseDao,
+            memberHouseAssociationDao = database.memberHouseAssociationDao,
+            taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
+        )
+
+        val result = repository.uploadLocalWithResult()
+        assertEquals(TaskUploadResult.NothingToUpload, result)
+    }
+
+    @Test
+    fun testUploadLocalWithResultReturnsSuccessWhenApiSucceeds() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_1",
+            type = "add",
+            taskId = null,
+            name = "New Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val mockEngine = MockEngine { respond("""{"successfulRequestIds":["outbox_1"],"deleteTaskAssignmentsTaskIds":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json")) }
+        val client = HttpClient(mockEngine) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        }
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+
+        val repository = DefaultTasksRepository(
+            api = api,
+            taskDao = database.taskDao,
+            taskOutboxDao = database.taskOutboxDao,
+            taskAssignmentDao = database.taskAssignmentDao,
+            memberDao = database.memberDao,
+            houseDao = database.houseDao,
+            memberHouseAssociationDao = database.memberHouseAssociationDao,
+            taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
+        )
+
+        val result = repository.uploadLocalWithResult()
+        assertEquals(TaskUploadResult.Success(listOf("outbox_1")), result)
+        assertTrue(database.taskOutboxDao.getOutboxItems().isEmpty())
+    }
+
+    @Test
+    fun testUploadLocalWithResultReturnsFailureOnNetworkErrorLeavingOutboxIntact() = runTest {
+        val outboxItem = TaskOutboxEntity(
+            id = "outbox_1",
+            type = "add",
+            taskId = null,
+            name = "New Task",
+            description = "Desc",
+            dueDateTime = LocalDateTime(2025, 1, 15, 10, 0),
+            repeatValue = 1,
+            repeatUnit = RepeatUnit.DAY,
+            repeatEndDateTime = null,
+            houseId = "house1",
+            memberId = "member1",
+            rotateMember = false,
+            status = ActiveStatus.ACTIVE,
+            createdDate = Clock.System.now()
+        )
+        database.taskOutboxDao.insert(outboxItem)
+
+        val mockEngine = MockEngine { respond("Server error", HttpStatusCode.InternalServerError) }
+        val client = HttpClient(mockEngine)
+        val api = TasksApi(client, "http://localhost", Dispatchers.Unconfined)
+
+        val repository = DefaultTasksRepository(
+            api = api,
+            taskDao = database.taskDao,
+            taskOutboxDao = database.taskOutboxDao,
+            taskAssignmentDao = database.taskAssignmentDao,
+            memberDao = database.memberDao,
+            houseDao = database.houseDao,
+            memberHouseAssociationDao = database.memberHouseAssociationDao,
+            taskUploadRequestHandler = fakeTaskUploadRequestHandler,
+            alarmHandler = fakeAlarmHandler,
+            contentDownloadRequestHandler = fakeContentDownloadRequestHandler,
+        )
+
+        val result = repository.uploadLocalWithResult()
+        assertEquals(TaskUploadResult.Failure(retryable = true), result)
+        assertEquals(1, database.taskOutboxDao.getOutboxItems().size)
+    }
+
     private class FakeTaskUploadRequestHandler : TaskUploadRequestHandler {
         var immediateUploadRequested = false
         var delayedUploadRequested = false

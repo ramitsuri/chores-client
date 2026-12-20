@@ -39,27 +39,31 @@ class ContentDownloadWorker(
 
     override suspend fun doWork(): Result {
         logger.v(TAG, "Doing work")
+        if (!isRunning.compareAndSet(false, true)) {
+            logger.v(TAG, "Already running, will retry")
+            return Result.retry()
+        }
         try {
-            if (!isRunning.compareAndSet(false, true)) {
-                logger.v(TAG, "Already running, will retry")
-                return Result.retry()
-            }
             val forceDownload = inputData.getBoolean(FORCE_DOWNLOAD_ARG, false)
             val forceRemindPastDue = inputData.getBoolean(FORCE_REMIND_PAST_DUE_ARG, false)
             val forceRemindFuture = inputData.getBoolean(FORCE_REMIND_FUTURE_ARG, false)
             setProgress(workDataOf(RUNNING_STATUS to true))
-            contentDownloader.download(
+            val success = contentDownloader.download(
                 now = Clock.System.now(),
                 forceDownload = forceDownload,
                 forceRemindPastDue = forceRemindPastDue,
                 forceRemindFuture = forceRemindFuture,
             )
             logger.v(TAG, "Run complete")
+            return if (success) {
+                Result.success()
+            } else {
+                Result.retry()
+            }
         } finally {
             isRunning.set(false)
             setProgress(workDataOf(RUNNING_STATUS to false))
         }
-        return Result.success()
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
@@ -180,11 +184,17 @@ class ContentDownloadWorker(
 
             val workRequest = builder.build()
 
+            val policy = if (forceDownload || forceRemindPastDue) {
+                ExistingWorkPolicy.APPEND_OR_REPLACE
+            } else {
+                ExistingWorkPolicy.KEEP
+            }
+
             WorkManager
                 .getInstance(context)
                 .enqueueUniqueWork(
                     WORK_NAME_ONE_TIME,
-                    ExistingWorkPolicy.REPLACE,
+                    policy,
                     workRequest
                 )
 
@@ -197,7 +207,7 @@ class ContentDownloadWorker(
         private fun getConstraints(): Constraints {
             return Constraints.Builder()
                 .setRequiresCharging(false)
-                //.setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
         }
     }

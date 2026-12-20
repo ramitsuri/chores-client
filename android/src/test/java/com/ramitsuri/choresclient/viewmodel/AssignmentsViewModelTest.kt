@@ -11,6 +11,7 @@ import com.ramitsuri.choresclient.model.enums.SnoozeType
 import com.ramitsuri.choresclient.model.view.TaskAssignmentDetails
 import com.ramitsuri.choresclient.model.view.TaskDetails
 import com.ramitsuri.choresclient.repositories.TaskAssignmentsRepository
+import com.ramitsuri.choresclient.repositories.TaskUploadResult
 import com.ramitsuri.choresclient.repositories.TasksRepository
 import com.ramitsuri.choresclient.utils.ContentDownloadRequestHandler
 import com.ramitsuri.choresclient.utils.SyncStatus
@@ -161,6 +162,7 @@ class AssignmentsViewModelTest {
     private class FakeTasksRepository : TasksRepository {
         override suspend fun fetchTasks(): Result<Unit> = Result.Success(Unit)
         override suspend fun uploadLocal(): List<String> = emptyList()
+        override suspend fun uploadLocalWithResult(): TaskUploadResult = TaskUploadResult.NothingToUpload
         override fun getTasksFlow(): Flow<List<TaskDetails>> = flowOf(emptyList())
         override fun getUnsyncedTasksFlow(): Flow<List<TaskDetails>> = flowOf(emptyList())
         override suspend fun getTask(id: String): Task? = null
